@@ -1,0 +1,25 @@
+{
+  "vcp-agent-session-bootstrap": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./server/session-start-hook.js",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./server/pre-invocation-hook.js",
+        "timeout": 8
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./server/stop-hook.js",
+        "timeout": 8
+      }
+    ]
+  }
+}

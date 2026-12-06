@@ -1,0 +1,25 @@
+{
+  "activeAgent": "",
+  "defaultUserName": "User",
+  "agents": [
+    {
+      "id": "nova",
+      "name": "Nova",
+      "maid": "Nova",
+      "title": "示例工程搭档（请通过右侧面板「从 VCP 一键导入」或按需修改）",
+      "accentColor": "#38bdf8",
+      "personaFile": "Nova.md",
+      "diaries": [
+        "Nova",
+        "公共的知识"
+      ],
+      "defaultK": 5,
+      "passiveRecallEnabled": true,
+      "passiveRecallK": 5,
+      "defaultAssociate": true,
+      "oneRingEnabled": true,
+      "autoOneRingSync": true,
+      "autoDiaryEnabled": true
+    }
+  ]
+}

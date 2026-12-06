@@ -1,0 +1,20 @@
+# Personal agent personas, registries, topic ledgers & runtime state
+agents/*.md
+agents/registry.json
+agents/topics.json
+agents/avatars/
+agents/.hook-state*
+agents/*.tmp
+
+# Local secrets & env
+.env
+.env.*
+*secrets*.json
+!docs/vcp-studio-secrets.example.json
+
+# Node dependencies & OS noise
+node_modules/
+ui/node_modules/
+.DS_Store
+Thumbs.db
+*.log

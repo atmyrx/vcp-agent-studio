@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "studio": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/server/index.js"
+      ],
+      "env": {
+        "VCP_STUDIO_PLUGIN_ROOT": "${PLUGIN_ROOT}"
+      }
+    }
+  }
+}
