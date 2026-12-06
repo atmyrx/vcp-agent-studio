@@ -14,7 +14,7 @@
 
 | 能力 | 反重力端对接方式 | 实际效果 & 与 VCP 原生相比 |
 | :--- | :--- | :--- |
-| **被动记忆召回 & 主动日记** | `PreInvocation` 钩子按当前会话角色自动检索绑定日记 + `vcp_memory_search` / `vcp_diary_write` MCP 工具 | VCP 原生拥有更完整的语义动力学与上下文编排，体验最深入；反重力侧采用轻量化双轨机制，足以做到新开编程窗口不失忆，历史决策与踩坑判例随问随到，验收后顺手写回同一个日记库。 |
+| **被动记忆召回 & 主动日记** | `PreInvocation` 钩子直连 VCP 后端 `/v1/memory/search`（透传多轮投影、联想共现、`coreTags` 幽灵锚与实验性 `metaThinking` 元思考 V3 星池，403 自动降级）+ `vcp_memory_search` / `vcp_diary_write`（深度主动调查也可经 `vcp_call_tool` 直调 VCP 原生 `LightMemo`） | **检索本身 100% 由 VCP 后端原生 `ContextBridge.recallMemory` 计算**，反重力侧零重复计算；与 VCPChat 原生的真实差异仅在于反重力作为外部宿主无法每轮动态回收/折叠历史注入（Context Folding），以及 HTTP API 暂不开放单本日记独立的 `::Time / ::AIMemo` 修饰符。 |
 | **OneRing 跨端自动同步** | `SessionStart` 开场注入近期流水 + `Stop` 钩子每轮精炼回写（自动折叠代码块并防双写）+ 面板速览 | 不像在 VCPChat 里直接看完整聊天记录那样事无巨细，而是同步精炼的结论与进度，实现 **VCPChat 与反重力消息互通**。 |
 | **调用 VCP 插件与 V 工程** | `vcp_call_tool` 直连 VCPToolBox HumanTool + `vcp_projectforge` 直连同库 `projectforge.db` | 在反重力里可直接调用已配置的 VCP 插件，并用 ProjectForge 做符号定位、原子改码、留存批次快照，VCPChat 的 V 工程看板实时可见同一份事实源。 |
 
@@ -60,6 +60,16 @@ git clone https://github.com/atmyrx/vcp-agent-studio.git ~/.gemini/config/plugin
 ```
 *(Windows PowerShell 路径：`%USERPROFILE%\.gemini\config\plugins\vcp-agent-studio`)*
 
+### 安装配套 VCPToolBox 插件（启用 OneRing 跨端同步必选）
+由于 VCP 原生 `OneRing` 是消息预处理器（不对外暴露 HumanTool 接口），本仓库在 [`vcp-plugins/OneRingBridge/`](./vcp-plugins/OneRingBridge/) 中附带了一个 180 行的轻量进程内桥接插件（直接复用原生 `OneRingDB.js` / `OneRingMemo.js`，零 SQLite 锁竞争）：
+
+```bash
+# 将配套桥接插件复制到本机 VCPToolBox 的 Plugin 目录后重启 VCPToolBox
+cp -r vcp-plugins/OneRingBridge /path/to/VCPToolBox/Plugin/OneRingBridge
+```
+
+*(如果暂时不需要 OneRing 跨端消息同步，可跳过此步，其余记忆召回、日记读写、V 工程与工具实况均不受影响。)*
+
 ### 配置本地密钥与路径
 在用户主目录下创建 `~/.vcp/vcp-studio-secrets.json`（参考 [`docs/vcp-studio-secrets.example.json`](./docs/vcp-studio-secrets.example.json)）：
 
@@ -101,7 +111,8 @@ vcp-agent-studio/
 ├── dist/app.html                       # 预编译单文件 MCP App 侧边面板
 ├── ui/                                 # 面板前端源码 (如需二次开发可在此构建)
 ├── agents/registry.example.json        # 角色台账示例模板
-└── docs/vcp-studio-secrets.example.json
+├── docs/vcp-studio-secrets.example.json
+└── vcp-plugins/OneRingBridge/          # 配套 VCPToolBox 进程内 OneRing 桥接插件
 ```
 
 ### 二次开发（修改侧边面板 UI）

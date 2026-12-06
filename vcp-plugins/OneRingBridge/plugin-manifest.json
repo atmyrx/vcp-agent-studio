@@ -1,0 +1,45 @@
+{
+  "manifestVersion": "1.0.0",
+  "name": "OneRingBridge",
+  "version": "1.0.0",
+  "displayName": "OneRing 跨端短期记忆桥",
+  "description": "进程内安全读写 OneRing 短期跨端消息流水与 OneRingMemo 摘要，供外部客户端（如 Antigravity）经 /v1/human/tool 实现双向短期记忆同步，零跨进程 SQLite 锁竞争。",
+  "author": "瑶序@冬竹子（翔）",
+  "pluginType": "hybridservice",
+  "entryPoint": {
+    "type": "nodejs",
+    "script": "OneRingBridge.js"
+  },
+  "communication": {
+    "protocol": "direct",
+    "timeout": 15000
+  },
+  "capabilities": {
+    "invocationCommands": [
+      {
+        "commandIdentifier": "read",
+        "description": "读取指定 Agent 的 OneRingMemo 短期摘要与最近 N 条跨端消息流水。",
+        "parameters": [
+          { "name": "agentName", "type": "string", "required": true, "description": "Agent 名称（如 Nova）" },
+          { "name": "limit", "type": "integer", "required": false, "description": "返回最近消息条数，默认 10，最大 50" }
+        ]
+      },
+      {
+        "commandIdentifier": "record",
+        "description": "向指定 Agent 的 OneRing 写入一条精炼的跨端交互记录（user 与/或 assistant），默认来源标记为 Antigravity。",
+        "parameters": [
+          { "name": "agentName", "type": "string", "required": true, "description": "Agent 名称（如 Nova）" },
+          { "name": "userText", "type": "string", "required": false, "description": "用户诉求精炼摘要" },
+          { "name": "assistantText", "type": "string", "required": false, "description": "Agent 结论/操作精炼摘要" },
+          { "name": "senderName", "type": "string", "required": false, "description": "用户称呼，默认读取 ONERING_USER_NAME 或 VarUser" },
+          { "name": "frontendSource", "type": "string", "required": false, "description": "来源客户端标识，默认 Antigravity" }
+        ]
+      },
+      {
+        "commandIdentifier": "list",
+        "description": "列出当前已有 OneRing 数据库或摘要的所有 Agent 名称。",
+        "parameters": []
+      }
+    ]
+  }
+}

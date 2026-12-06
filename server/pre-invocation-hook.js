@@ -110,7 +110,9 @@ function formatRecall(agentName, result, maxChars, skipKeys) {
         return hit.text && !skipKeys.has(key);
     });
 
-    if (!filteredDirect.length && !filteredAssoc.length) {
+    const metaFormula = typeof result?.metaFormula === 'string' ? result.metaFormula.trim() : '';
+
+    if (!filteredDirect.length && !filteredAssoc.length && !metaFormula) {
         return { text: '', injectedKeys: [] };
     }
 
@@ -132,6 +134,10 @@ function formatRecall(agentName, result, maxChars, skipKeys) {
         injectedKeys.push(key);
         const ok = push(`#A${hit.rank}|${hit.diary}|${hit.file} (association x${hit.seedCount || 1})\n${body}`);
         if (!ok) break;
+    }
+
+    if (metaFormula) {
+        push(`[meta]\n${metaFormula}`);
     }
 
     return { text: lines.join('\n'), injectedKeys };
@@ -254,6 +260,22 @@ async function fetchMemoryRecall({ agent, prompt, transcriptPath, secrets, sessi
         k,
         associate: Boolean(agent.defaultAssociate)
     };
+    const coreTags = Array.isArray(agent.coreTags)
+        ? [...new Set(agent.coreTags.map(s => String(s || '').trim()).filter(Boolean))].slice(0, 16)
+        : [];
+    if (coreTags.length) {
+        body.coreTags = coreTags;
+    }
+    if (agent.metaThinkingEnabled === true) {
+        const mt = {};
+        if (typeof agent.metaThinkingPool === 'string' && agent.metaThinkingPool.trim()) {
+            mt.pool = agent.metaThinkingPool.trim().slice(0, 200);
+        }
+        if (agent.metaThinkingGroup === true) {
+            mt.group = true;
+        }
+        body.metaThinking = Object.keys(mt).length ? mt : true;
+    }
     if (history.length) {
         body.conversation = [...history, { role: 'user', content: prompt }];
     }
@@ -264,17 +286,23 @@ async function fetchMemoryRecall({ agent, prompt, transcriptPath, secrets, sessi
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const postSearch = async payload => fetch(`${vcpUrl}/v1/memory/search`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${memoryToken}`
+        },
+        body: JSON.stringify(payload),
+        redirect: 'error',
+        signal: controller.signal
+    });
     try {
-        const res = await fetch(`${vcpUrl}/v1/memory/search`, {
-            method: 'POST',
-            headers: {
-                'content-type': 'application/json',
-                authorization: `Bearer ${memoryToken}`
-            },
-            body: JSON.stringify(body),
-            redirect: 'error',
-            signal: controller.signal
-        });
+        let res = await postSearch(body);
+        if (res.status === 403 && body.metaThinking !== undefined) {
+            const fallbackBody = { ...body };
+            delete fallbackBody.metaThinking;
+            res = await postSearch(fallbackBody);
+        }
         if (!res.ok) {
             markFailure(cooldownScope);
             return { text: '', injectedKeys: [] };

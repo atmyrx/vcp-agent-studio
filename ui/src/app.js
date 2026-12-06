@@ -4,7 +4,7 @@ import {
     applyHostStyleVariables
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'VCP Agents', version: '1.2.0' }, {});
+const app = new App({ name: 'VCP Agents', version: '1.3.0' }, {});
 
 const DEFAULT_CATEGORIES = [
     { id: 'project', name: '工程项目', color: '#3b82f6' },
@@ -1311,6 +1311,20 @@ function renderEditor() {
         <label class="toggle-chip">
           <input type="checkbox" id="edAutoDiary" ${a.autoDiaryEnabled !== false ? 'checked' : ''} /> 允许主动写日记
         </label>
+        <label class="toggle-chip" title="实验性：透传给 VCP 后端元思考 V3 星池，返回推理链公式；未授权星池时自动降级为纯日记召回">
+          <input type="checkbox" id="edMetaThinking" ${a.metaThinkingEnabled ? 'checked' : ''} /> 元思考 V3 星池
+        </label>
+        <label class="toggle-chip" title="启用元思考星池 Group 聚合模式">
+          <input type="checkbox" id="edMetaGroup" ${a.metaThinkingGroup ? 'checked' : ''} /> 星池 Group 模式
+        </label>
+      </div>
+      <div class="row">
+        <label class="field" style="flex:1.4;">核心幽灵锚 coreTags（逗号分隔，最多16个）
+          <input class="input" id="edCoreTags" placeholder="例如：核心偏好,架构红线" value="${escapeHtml((Array.isArray(a.coreTags) ? a.coreTags : []).join(', '))}" />
+        </label>
+        <label class="field" style="flex:0.8;">元思考星池名（留空用默认）
+          <input class="input" id="edMetaPool" placeholder="可选" value="${escapeHtml(a.metaThinkingPool || '')}" />
+        </label>
       </div>
       <label class="field">绑定日记本（已选 <span id="selCount">${selectedSet.size}</span> 本）
         <input class="input" id="diarySearch" placeholder="搜索过滤日记本..." value="${escapeHtml(diaryFilter)}" />
@@ -1377,6 +1391,11 @@ function renderEditor() {
         showToast(`正在保存 ${a.name}...`, '', 0);
         const parsedK = Number.parseInt($('edPassiveK').value, 10);
         const passiveRecallK = Number.isSafeInteger(parsedK) ? Math.max(1, Math.min(20, parsedK)) : 5;
+        const coreTags = String($('edCoreTags')?.value || '')
+            .split(/[,，|]/)
+            .map(s => s.trim())
+            .filter(Boolean)
+            .slice(0, 16);
         const res = await app.callServerTool({
             name: 'vcp_studio_save_agent',
             arguments: {
@@ -1390,6 +1409,10 @@ function renderEditor() {
                 passiveRecallK,
                 autoDiaryEnabled: $('edAutoDiary').checked,
                 defaultAssociate: $('edAssoc').checked,
+                coreTags,
+                metaThinkingEnabled: Boolean($('edMetaThinking')?.checked),
+                metaThinkingPool: String($('edMetaPool')?.value || '').trim(),
+                metaThinkingGroup: Boolean($('edMetaGroup')?.checked),
                 diaries: Array.from(selectedSet),
                 personaText: $('edPersona').value
             }

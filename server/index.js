@@ -31,7 +31,7 @@ const {
     filterAndNormalizeRecords
 } = require('./tcr-utils');
 
-const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.2.0' };
+const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.3.0' };
 const PROTOCOL_VERSION = '2024-11-05';
 const APP_URI = 'ui://vcp-agent-studio/app.html';
 
@@ -561,11 +561,11 @@ const TOOLS = [
     },
     {
         name: 'vcp_call_tool',
-        description: 'Call any enabled VCPToolBox plugin via HumanTool (e.g. DailyNote to create/update diaries, TopicSponsor to message VCPChat agents/groups, or custom VCP plugins).',
+        description: 'Call any enabled VCPToolBox plugin via HumanTool (e.g. DailyNote to create/update diaries, LightMemo for active RiverMemo V5 search, TopicSponsor to message VCPChat agents/groups, or custom VCP plugins).',
         inputSchema: {
             type: 'object',
             properties: {
-                toolName: { type: 'string', description: 'VCP plugin name (e.g. DailyNote, TopicSponsor, FileOperator).' },
+                toolName: { type: 'string', description: 'VCP plugin name (e.g. DailyNote, LightMemo, TopicSponsor).' },
                 arguments: { type: 'object', description: 'Arguments object passed to the VCP plugin.' }
             },
             required: ['toolName', 'arguments'],
@@ -741,6 +741,10 @@ const TOOLS = [
                 oneRingReadLimit: { type: 'integer' },
                 defaultK: { type: 'integer' },
                 defaultAssociate: { type: 'boolean' },
+                coreTags: { type: 'array', items: { type: 'string' }, maxItems: 16 },
+                metaThinkingEnabled: { type: 'boolean' },
+                metaThinkingPool: { type: 'string' },
+                metaThinkingGroup: { type: 'boolean' },
                 personaText: { type: 'string' }
             },
             required: ['name'],
@@ -846,13 +850,35 @@ async function handleToolCall(name, args = {}) {
             k: Number.isSafeInteger(args.k) ? Math.max(1, Math.min(100, args.k)) : (agent?.defaultK || 5),
             associate: typeof args.associate === 'boolean' ? args.associate : Boolean(agent?.defaultAssociate)
         };
-        if (Array.isArray(args.coreTags) && args.coreTags.length) {
-            body.coreTags = args.coreTags.slice(0, 16);
+        const effectiveCoreTags = Array.isArray(args.coreTags) && args.coreTags.length
+            ? args.coreTags
+            : (Array.isArray(agent?.coreTags) ? agent.coreTags : []);
+        const cleanCoreTags = effectiveCoreTags.map(s => String(s || '').trim()).filter(Boolean).slice(0, 16);
+        if (cleanCoreTags.length) {
+            body.coreTags = cleanCoreTags;
         }
         if (args.metaThinking !== undefined) {
             body.metaThinking = args.metaThinking;
+        } else if (agent?.metaThinkingEnabled) {
+            const mt = {};
+            if (typeof agent.metaThinkingPool === 'string' && agent.metaThinkingPool.trim()) {
+                mt.pool = agent.metaThinkingPool.trim();
+            }
+            if (agent.metaThinkingGroup) mt.group = true;
+            body.metaThinking = Object.keys(mt).length ? mt : true;
         }
-        const data = await callMemorySearch(body);
+        let data;
+        try {
+            data = await callMemorySearch(body);
+        } catch (err) {
+            if (body.metaThinking !== undefined && /403|forbidden|scope/i.test(String(err?.message || ''))) {
+                const fallbackBody = { ...body };
+                delete fallbackBody.metaThinking;
+                data = await callMemorySearch(fallbackBody);
+            } else {
+                throw err;
+            }
+        }
         return {
             content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
             structuredContent: data
@@ -1440,6 +1466,12 @@ async function handleToolCall(name, args = {}) {
         if (Number.isSafeInteger(args.oneRingReadLimit)) entry.oneRingReadLimit = Math.max(1, Math.min(30, args.oneRingReadLimit));
         if (Number.isSafeInteger(args.defaultK)) entry.defaultK = Math.max(1, Math.min(50, args.defaultK));
         if (typeof args.defaultAssociate === 'boolean') entry.defaultAssociate = args.defaultAssociate;
+        if (Array.isArray(args.coreTags)) {
+            entry.coreTags = [...new Set(args.coreTags.map(s => String(s || '').trim()).filter(Boolean))].slice(0, 16);
+        }
+        if (typeof args.metaThinkingEnabled === 'boolean') entry.metaThinkingEnabled = args.metaThinkingEnabled;
+        if (typeof args.metaThinkingPool === 'string') entry.metaThinkingPool = args.metaThinkingPool.trim().slice(0, 200);
+        if (typeof args.metaThinkingGroup === 'boolean') entry.metaThinkingGroup = args.metaThinkingGroup;
         entry.personaFile = personaFile;
 
         if (typeof args.personaText === 'string') {
