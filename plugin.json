@@ -1,7 +1,7 @@
 {
   "name": "vcp-agent-studio",
   "displayName": "VCP Agent Studio",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "将 VCP 原生生态桥接到 Google Antigravity 的协作插件：支持侧边角色切换与日记本绑定、RiverMemo 被动召回与主动读写、OneRing 跨端消息互通、VCP 插件与 ProjectForge 同库调用，以及工具调用实况与多角色话题台账。",
   "logo": "assets/logo.svg",
   "author": {

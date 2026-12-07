@@ -399,6 +399,26 @@ function sessionStatePath(conversationId) {
     return path.join(resolveStateDir(), `session-${sha256Short(conversationId)}.json`);
 }
 
+function detectTranscriptCompaction(transcriptPath) {
+    if (!transcriptPath) return '';
+    const lines = readFileSliceLines(transcriptPath, 256 * 1024);
+    for (let i = lines.length - 1; i >= 0; i--) {
+        const obj = parseJsonLine(lines[i]);
+        if (!obj) continue;
+        const content = typeof obj.content === 'string' ? obj.content : '';
+        const type = String(obj.type || '').toUpperCase();
+        if (
+            content.includes('<CONTEXT_SUMMARY>')
+            || type === 'CONTEXT_SUMMARY'
+            || (type === 'CHECKPOINT' && /context_summary|summary/i.test(content))
+        ) {
+            const stepKey = Number.isFinite(obj.step_index) ? obj.step_index : i;
+            return sha256Short(`${stepKey}::${type}::${content.slice(0, 240)}`);
+        }
+    }
+    return '';
+}
+
 function loadSessionState(conversationId) {
     const raw = readJsonSafe(sessionStatePath(conversationId), null);
     if (!raw || typeof raw !== 'object') {
@@ -406,14 +426,22 @@ function loadSessionState(conversationId) {
             lastRecalledInputHash: '',
             recentInjected: [],
             lastSyncedTurnHash: '',
-            lastSeenOneRingId: 0
+            lastSeenOneRingId: 0,
+            personaInjectedAtStart: false,
+            personaTurnsSinceInject: 0,
+            lastCompactionHash: '',
+            autoFallbackTitle: ''
         };
     }
     return {
         lastRecalledInputHash: String(raw.lastRecalledInputHash || ''),
         recentInjected: Array.isArray(raw.recentInjected) ? raw.recentInjected : [],
         lastSyncedTurnHash: String(raw.lastSyncedTurnHash || ''),
-        lastSeenOneRingId: Number.isSafeInteger(raw.lastSeenOneRingId) ? raw.lastSeenOneRingId : 0
+        lastSeenOneRingId: Number.isSafeInteger(raw.lastSeenOneRingId) ? raw.lastSeenOneRingId : 0,
+        personaInjectedAtStart: Boolean(raw.personaInjectedAtStart),
+        personaTurnsSinceInject: Number.isSafeInteger(raw.personaTurnsSinceInject) ? raw.personaTurnsSinceInject : 0,
+        lastCompactionHash: String(raw.lastCompactionHash || ''),
+        autoFallbackTitle: String(raw.autoFallbackTitle || '')
     };
 }
 
@@ -454,6 +482,7 @@ module.exports = {
     readConversationTail,
     extractLatestTurn,
     detectAgentFromTranscript,
+    detectTranscriptCompaction,
     resolveConversationAgent,
     loadSessionState,
     saveSessionState,

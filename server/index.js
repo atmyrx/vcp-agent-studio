@@ -31,7 +31,7 @@ const {
     filterAndNormalizeRecords
 } = require('./tcr-utils');
 
-const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.3.0' };
+const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.4.0' };
 const PROTOCOL_VERSION = '2024-11-05';
 const APP_URI = 'ui://vcp-agent-studio/app.html';
 
@@ -500,7 +500,7 @@ const TOOLS = [
             properties: {
                 agentName: { type: 'string', description: 'Owning VCP Agent name (required to prevent cross-window mix-ups, e.g. Nova / Alice).' },
                 mode: { type: 'string', enum: ['create', 'update'], description: 'Operation mode: "create" (default) for a new diary or "update" to patch an existing diary.' },
-                folder: { type: 'string', description: 'Optional diary folder (defaults to agent\'s own folder, e.g. Nova; use Nova的知识 / 公共的知识 for knowledge notes).' },
+                folder: { type: 'string', description: 'Optional diary folder (defaults to agent\'s own folder, e.g. Nova; use 瑶序的知识 / 公共的知识 for knowledge notes).' },
                 title: { type: 'string', description: 'Short filename suffix for create (or optional filename filter for update).' },
                 content: { type: 'string', description: 'Diary body text (for create). High information density, structured lists/insights; [HH:MM] is auto-prepended if omitted.' },
                 tags: {
@@ -561,11 +561,11 @@ const TOOLS = [
     },
     {
         name: 'vcp_call_tool',
-        description: 'Call any enabled VCPToolBox plugin via HumanTool (e.g. DailyNote to create/update diaries, LightMemo for active RiverMemo V5 search, TopicSponsor to message VCPChat agents/groups, or custom VCP plugins).',
+        description: 'Call any enabled VCPToolBox plugin via HumanTool (e.g. DailyNote to create/update diaries, TopicSponsor to message VCPChat agents/groups, or custom plugins like LightMemo/FileOperator).',
         inputSchema: {
             type: 'object',
             properties: {
-                toolName: { type: 'string', description: 'VCP plugin name (e.g. DailyNote, LightMemo, TopicSponsor).' },
+                toolName: { type: 'string', description: 'VCP plugin name (e.g. DailyNote, TopicSponsor, LightMemo).' },
                 arguments: { type: 'object', description: 'Arguments object passed to the VCP plugin.' }
             },
             required: ['toolName', 'arguments'],
@@ -745,6 +745,8 @@ const TOOLS = [
                 metaThinkingEnabled: { type: 'boolean' },
                 metaThinkingPool: { type: 'string' },
                 metaThinkingGroup: { type: 'boolean' },
+                personaRefreshEnabled: { type: 'boolean' },
+                personaRefreshInterval: { type: 'integer', minimum: 0, maximum: 50 },
                 personaText: { type: 'string' }
             },
             required: ['name'],
@@ -1449,7 +1451,9 @@ async function handleToolCall(name, args = {}) {
                 autoDiaryEnabled: true,
                 oneRingReadLimit: 8,
                 defaultK: 5,
-                defaultAssociate: true
+                defaultAssociate: true,
+                personaRefreshEnabled: true,
+                personaRefreshInterval: 1
             };
             reg.agents.push(entry);
         }
@@ -1472,6 +1476,10 @@ async function handleToolCall(name, args = {}) {
         if (typeof args.metaThinkingEnabled === 'boolean') entry.metaThinkingEnabled = args.metaThinkingEnabled;
         if (typeof args.metaThinkingPool === 'string') entry.metaThinkingPool = args.metaThinkingPool.trim().slice(0, 200);
         if (typeof args.metaThinkingGroup === 'boolean') entry.metaThinkingGroup = args.metaThinkingGroup;
+        if (typeof args.personaRefreshEnabled === 'boolean') entry.personaRefreshEnabled = args.personaRefreshEnabled;
+        if (Number.isSafeInteger(args.personaRefreshInterval)) {
+            entry.personaRefreshInterval = Math.max(0, Math.min(50, args.personaRefreshInterval));
+        }
         entry.personaFile = personaFile;
 
         if (typeof args.personaText === 'string') {
@@ -1522,7 +1530,9 @@ async function handleToolCall(name, args = {}) {
                 autoDiaryEnabled: true,
                 oneRingReadLimit: 8,
                 defaultK: 5,
-                defaultAssociate: true
+                defaultAssociate: true,
+                personaRefreshEnabled: true,
+                personaRefreshInterval: 1
             };
             reg.agents.push(entry);
         } else {

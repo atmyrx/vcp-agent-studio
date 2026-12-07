@@ -186,17 +186,22 @@ async function main() {
         : '';
 
     const oneRingData = await fetchOneRing(agent);
-    if (convId && Array.isArray(oneRingData?.messages) && oneRingData.messages.length) {
-        const maxId = oneRingData.messages.reduce((m, row) => {
-            const id = Number(row?.id);
-            return Number.isSafeInteger(id) && id > m ? id : m;
-        }, 0);
-        if (maxId > 0) {
-            const st = loadSessionState(convId);
-            if (maxId > st.lastSeenOneRingId) {
-                saveSessionState(convId, { ...st, lastSeenOneRingId: maxId });
-            }
+    if (convId) {
+        const st = loadSessionState(convId);
+        let nextSeenId = st.lastSeenOneRingId || 0;
+        if (Array.isArray(oneRingData?.messages) && oneRingData.messages.length) {
+            const maxId = oneRingData.messages.reduce((m, row) => {
+                const id = Number(row?.id);
+                return Number.isSafeInteger(id) && id > m ? id : m;
+            }, 0);
+            if (maxId > nextSeenId) nextSeenId = maxId;
         }
+        saveSessionState(convId, {
+            ...st,
+            lastSeenOneRingId: nextSeenId,
+            personaInjectedAtStart: Boolean(personaText),
+            personaTurnsSinceInject: 0
+        });
     }
     const userName = reg.defaultUserName || 'User';
 

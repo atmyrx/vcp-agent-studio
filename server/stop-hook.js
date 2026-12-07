@@ -284,9 +284,11 @@ async function main() {
 
     const lsAddr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
     const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+    const sessionState = loadSessionState(convId);
 
     if (lsAddr && csrf) {
-        const conv = await callConversationService(lsAddr, csrf, 'GetConversation', { conversationId: convId });
+        const rawConv = await callConversationService(lsAddr, csrf, 'GetConversation', { conversationId: convId });
+        const conv = rawConv?.conversation || rawConv;
         if (conv && conv.id) {
             if (isSubagentSession({ hookInput, transcriptPath, conversationMeta: conv, isSessionStart: false })) {
                 process.stdout.write('{}\n');
@@ -297,7 +299,22 @@ async function main() {
             if (typeof conv.annotations?.pinned === 'boolean') pinned = conv.annotations.pinned;
             if (typeof conv.annotations?.archived === 'boolean') archived = conv.annotations.archived;
 
-            const candidate = curAnnTitle || (!isPlaceholderTitle(agentName, curSummary) ? curSummary : '');
+            const hasValidSummary = Boolean(curSummary && !isPlaceholderTitle(agentName, curSummary));
+            const isAutoFallback = Boolean(sessionState.autoFallbackTitle && curAnnTitle === sessionState.autoFallbackTitle);
+
+            // Prefer user-edited title; upgrade temporary snippet title once Antigravity generates summary;
+            // fall back to first user snippet on turn 1 so left sidebar gets [AgentName] prefix immediately.
+            let candidate = '';
+            let usedSnippetFallback = false;
+            if (curAnnTitle && !isPlaceholderTitle(agentName, curAnnTitle) && !(isAutoFallback && hasValidSummary)) {
+                candidate = curAnnTitle;
+            } else if (hasValidSummary) {
+                candidate = curSummary;
+            } else if (snippet && !isPlaceholderTitle(agentName, snippet)) {
+                candidate = snippet.slice(0, 28);
+                usedSnippetFallback = true;
+            }
+
             if (candidate && !isPlaceholderTitle(agentName, candidate)) {
                 const desiredTitle = formatAgentTitle(agentName, candidate);
                 resolvedTitle = desiredTitle;
@@ -312,7 +329,13 @@ async function main() {
                             tags: [...new Set([...curTags, agentTag])]
                         }
                     });
-                    if (updated && updated.id) leftSynced = true;
+                    if (updated && (updated.id || updated.conversation?.id || updated.annotations)) {
+                        leftSynced = true;
+                        saveSessionState(convId, {
+                            ...loadSessionState(convId),
+                            autoFallbackTitle: usedSnippetFallback ? desiredTitle : ''
+                        });
+                    }
                 } else {
                     leftSynced = true;
                 }

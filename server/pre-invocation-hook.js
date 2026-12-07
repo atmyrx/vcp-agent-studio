@@ -23,6 +23,7 @@ const {
     isTrivialShortInput,
     isSubagentSession,
     readConversationTail,
+    detectTranscriptCompaction,
     resolveConversationAgent,
     loadSessionState,
     saveSessionState,
@@ -42,6 +43,90 @@ const DEFAULT_MESSAGE_CHARS = 2000;
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_COOLDOWN_MS = 30000;
 const RECENT_INJECT_WINDOW_TURNS = 5;
+const DEFAULT_PERSONA_REFRESH_INTERVAL = 1;
+const AGENTS_DIR = path.join(PLUGIN_ROOT, 'agents');
+
+function buildPersonaRefreshBlock({ agent, defaultUserName, transcriptPath, sessionState }) {
+    const compactionHash = detectTranscriptCompaction(transcriptPath);
+    const prevCompactionHash = String(sessionState.lastCompactionHash || '');
+    const compactionTriggered = Boolean(compactionHash && compactionHash !== prevCompactionHash);
+    const nextCompactionHash = compactionHash || prevCompactionHash;
+
+    if (agent.personaRefreshEnabled === false) {
+        return {
+            text: '',
+            personaInjectedAtStart: false,
+            personaTurnsSinceInject: 0,
+            lastCompactionHash: nextCompactionHash
+        };
+    }
+
+    const personaFile = agent.personaFile
+        ? path.basename(agent.personaFile)
+        : `${agent.name}.md`;
+    const personaPath = path.join(AGENTS_DIR, personaFile);
+    let personaText = '';
+    try {
+        if (fs.existsSync(personaPath)) {
+            personaText = fs.readFileSync(personaPath, 'utf8').trim();
+        }
+    } catch {
+        personaText = '';
+    }
+    if (!personaText) {
+        return {
+            text: '',
+            personaInjectedAtStart: false,
+            personaTurnsSinceInject: 0,
+            lastCompactionHash: nextCompactionHash
+        };
+    }
+
+    // Skip redundant turn-1 injection right after SessionStart unless compaction already occurred
+    if (!compactionTriggered && sessionState.personaInjectedAtStart === true) {
+        return {
+            text: '',
+            personaInjectedAtStart: false,
+            personaTurnsSinceInject: 0,
+            lastCompactionHash: nextCompactionHash
+        };
+    }
+
+    const interval = Number.isSafeInteger(agent.personaRefreshInterval)
+        ? Math.max(0, Math.min(50, agent.personaRefreshInterval))
+        : DEFAULT_PERSONA_REFRESH_INTERVAL;
+    const turnsSince = (Number.isSafeInteger(sessionState.personaTurnsSinceInject)
+        ? sessionState.personaTurnsSinceInject
+        : 0) + 1;
+
+    const shouldInject = compactionTriggered || (interval > 0 && turnsSince >= interval);
+    if (!shouldInject) {
+        return {
+            text: '',
+            personaInjectedAtStart: false,
+            personaTurnsSinceInject: turnsSince,
+            lastCompactionHash: nextCompactionHash
+        };
+    }
+
+    const reason = compactionTriggered
+        ? '检测到上下文压缩，已立即恢复完整人设'
+        : (interval === 1 ? '每轮人设锚定' : `每 ${interval} 轮周期锚定`);
+    const userName = defaultUserName || 'User';
+    const text = [
+        `[VCP_AGENT_PERSONA_REFRESH · ${agent.name}]（${reason}）`,
+        `【身份锚定】在本对话中你始终是「${agent.name}」（称用户为「${userName}」），请严格保持下方人设的语气、性格与系统铁律，绝不向默认助手漂移；调用 VCP 业务工具时务必显式传入 agentName="${agent.name}"。`,
+        `--- 人设原文（agents/${personaFile}） ---`,
+        personaText
+    ].join('\n');
+
+    return {
+        text,
+        personaInjectedAtStart: false,
+        personaTurnsSinceInject: 0,
+        lastCompactionHash: nextCompactionHash
+    };
+}
 
 function silent() {
     process.stdout.write('{}\n');
@@ -367,6 +452,15 @@ async function main() {
     }
 
     const secrets = readJsonSafe(SECRETS_PATH, {}) || {};
+    const defaultUserName = reg.defaultUserName || 'User';
+
+    // Persona anti-drift refresh directly reuses agents/<agent>.md (never skipped on short prompts)
+    const personaRes = buildPersonaRefreshBlock({
+        agent,
+        defaultUserName,
+        transcriptPath,
+        sessionState
+    });
 
     // Run RiverMemo recall and OneRing cross-client delta check concurrently
     const [memRes, oneRingRes] = await Promise.all([
@@ -375,7 +469,7 @@ async function main() {
             agent,
             secrets,
             lastSeenId: sessionState.lastSeenOneRingId,
-            defaultUserName: reg.defaultUserName || 'User'
+            defaultUserName
         })
     ]);
 
@@ -388,10 +482,13 @@ async function main() {
         ...sessionState,
         lastRecalledInputHash: inputHash,
         recentInjected: nextRecent,
-        lastSeenOneRingId: Math.max(sessionState.lastSeenOneRingId || 0, oneRingRes.nextSeenId || 0)
+        lastSeenOneRingId: Math.max(sessionState.lastSeenOneRingId || 0, oneRingRes.nextSeenId || 0),
+        personaInjectedAtStart: personaRes.personaInjectedAtStart,
+        personaTurnsSinceInject: personaRes.personaTurnsSinceInject,
+        lastCompactionHash: personaRes.lastCompactionHash
     });
 
-    const parts = [oneRingRes.text, memRes.text].filter(Boolean);
+    const parts = [personaRes.text, oneRingRes.text, memRes.text].filter(Boolean);
     if (!parts.length) return silent();
 
     process.stdout.write(JSON.stringify({

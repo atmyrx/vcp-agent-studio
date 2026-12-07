@@ -1311,6 +1311,13 @@ function renderEditor() {
         <label class="toggle-chip">
           <input type="checkbox" id="edAutoDiary" ${a.autoDiaryEnabled !== false ? 'checked' : ''} /> 允许主动写日记
         </label>
+        <label class="toggle-chip" title="每轮或每隔 N 轮直接复用 agents/<agent>.md 原文重注，防止长对话或上下文压缩后人格漂移">
+          <input type="checkbox" id="edPersonaRefresh" ${a.personaRefreshEnabled !== false ? 'checked' : ''} /> 防人格漂移重注
+        </label>
+        <label class="toggle-chip" style="justify-content:space-between;" title="1 = 每轮必注（对齐 VCPChat）；N = 每 N 轮重注；0 = 仅上下文压缩后补注">
+          <span>重注间隔(轮)</span>
+          <input class="input" id="edPersonaInterval" type="number" min="0" max="50" value="${Number.isSafeInteger(a.personaRefreshInterval) ? a.personaRefreshInterval : 1}" style="width:46px;padding:1px 4px;text-align:center;" />
+        </label>
         <label class="toggle-chip" title="实验性：透传给 VCP 后端元思考 V3 星池，返回推理链公式；未授权星池时自动降级为纯日记召回">
           <input type="checkbox" id="edMetaThinking" ${a.metaThinkingEnabled ? 'checked' : ''} /> 元思考 V3 星池
         </label>
@@ -1391,6 +1398,8 @@ function renderEditor() {
         showToast(`正在保存 ${a.name}...`, '', 0);
         const parsedK = Number.parseInt($('edPassiveK').value, 10);
         const passiveRecallK = Number.isSafeInteger(parsedK) ? Math.max(1, Math.min(20, parsedK)) : 5;
+        const parsedInterval = Number.parseInt($('edPersonaInterval')?.value, 10);
+        const personaRefreshInterval = Number.isSafeInteger(parsedInterval) ? Math.max(0, Math.min(50, parsedInterval)) : 1;
         const coreTags = String($('edCoreTags')?.value || '')
             .split(/[,，|]/)
             .map(s => s.trim())
@@ -1413,6 +1422,8 @@ function renderEditor() {
                 metaThinkingEnabled: Boolean($('edMetaThinking')?.checked),
                 metaThinkingPool: String($('edMetaPool')?.value || '').trim(),
                 metaThinkingGroup: Boolean($('edMetaGroup')?.checked),
+                personaRefreshEnabled: Boolean($('edPersonaRefresh')?.checked),
+                personaRefreshInterval,
                 diaries: Array.from(selectedSet),
                 personaText: $('edPersona').value
             }
