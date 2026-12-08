@@ -61,7 +61,7 @@ git clone https://github.com/atmyrx/vcp-agent-studio.git ~/.gemini/config/plugin
 *(Windows PowerShell 路径：`%USERPROFILE%\.gemini\config\plugins\vcp-agent-studio`)*
 
 ### 安装配套 VCPToolBox 插件（`AntigravityBridge` 反重力桥接插件）
-由于 VCP 原生 `OneRing` 与 `RAGDiaryPlugin` 是进程内消息预处理器（不直接对外暴露完整的 `::Time / ::Group / ::Rerank+ / ::Truncate` 与 EPA 动态 K HTTP 参数），本仓库在 [`vcp-plugins/AntigravityBridge/`](./vcp-plugins/AntigravityBridge/) 中附带了一个轻量进程内桥接插件（`v1.1.0`，直接复用原生 `OneRingDB.js` / `OneRingMemo.js` / `RAGDiaryPlugin.js` 单例，零 SQLite 锁竞争、零改动 VCP 核心源码）：
+由于 VCP 原生 `OneRing` 与 `RAGDiaryPlugin` 是进程内消息预处理器（不直接对外暴露完整的 `::Time / ::Group / ::Rerank+ / ::Truncate` 与 EPA 动态 K HTTP 参数），本仓库在 [`vcp-plugins/AntigravityBridge/`](./vcp-plugins/AntigravityBridge/)（详见 [AntigravityBridge 说明文档](./vcp-plugins/AntigravityBridge/README.md)）中附带了一个轻量进程内桥接插件（`v1.1.0`，直接复用原生 `OneRingDB.js` / `OneRingMemo.js` / `RAGDiaryPlugin.js` 单例，零 SQLite 锁竞争、零改动 VCP 核心源码）：
 
 ```bash
 # 将配套桥接插件复制到本机 VCPToolBox 的 Plugin 目录后重启 VCPToolBox
@@ -124,6 +124,7 @@ npm run build   # 重新生成 ../dist/app.html
 
 ---
 
-## License
+## 作者与许可
 
-[MIT](./LICENSE)
+- **作者**：瑶序&冬竹子（翔）
+- **开源协议**：[MIT](./LICENSE)
