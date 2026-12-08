@@ -1318,13 +1318,29 @@ function renderEditor() {
           <span>重注间隔(轮)</span>
           <input class="input" id="edPersonaInterval" type="number" min="0" max="50" value="${Number.isSafeInteger(a.personaRefreshInterval) ? a.personaRefreshInterval : 1}" style="width:46px;padding:1px 4px;text-align:center;" />
         </label>
-        <label class="toggle-chip" title="实验性：透传给 VCP 后端元思考 V3 星池，返回推理链公式；未授权星池时自动降级为纯日记召回">
+        <label class="toggle-chip" title="直接通过 OneRingBridge.recall 走 VChat 原生 RAGDiaryPlugin 管线（完整对齐 Agent.txt 的 ::Time/::Group/::RiverMemo/::Rerank+/::Truncate 与 EPA 动态 K，无需手动调 K）；失败或未升级时自动回退下方 /v1/memory/search">
+          <input type="checkbox" id="edNativeRagBridge" ${a.nativeRagBridgeEnabled !== false ? 'checked' : ''} /> 原生 VCP 记忆桥接
+        </label>
+        <label class="toggle-chip" title="原生桥接时一并注入 Agent.txt 中的 [[VCP元思考V3:...]] 符号罗盘（<40 token）">
+          <input type="checkbox" id="edNativeMetaV3" ${a.nativeRagIncludeMetaV3 !== false ? 'checked' : ''} /> 桥接·元思考 V3
+        </label>
+        <label class="toggle-chip" title="原生桥接时一并执行 Agent.txt 中的 TDB 冷知识库检索（无命中为 0 字符）">
+          <input type="checkbox" id="edNativeTdb" ${a.nativeRagIncludeTdb !== false ? 'checked' : ''} /> 桥接·冷知识库
+        </label>
+        <label class="toggle-chip" title="原生桥接时是否同时注入旧版 V2 元思考链（篇幅较长，默认关闭）">
+          <input type="checkbox" id="edNativeMetaV2" ${a.nativeRagIncludeMetaV2 ? 'checked' : ''} /> 桥接·旧版 V2 链
+        </label>
+        <label class="toggle-chip" title="原生桥接时是否一并注入 [[VCPTimeLine::...]] 月度时间线（默认关闭）">
+          <input type="checkbox" id="edNativeTimeline" ${a.nativeRagIncludeTimeline ? 'checked' : ''} /> 桥接·月度时间线
+        </label>
+        <label class="toggle-chip" title="标准模式（关闭原生桥接或回退时）透传给 /v1/memory/search 的元思考 V3 星池">
           <input type="checkbox" id="edMetaThinking" ${a.metaThinkingEnabled ? 'checked' : ''} /> 元思考 V3 星池
         </label>
-        <label class="toggle-chip" title="启用元思考星池 Group 聚合模式">
+        <label class="toggle-chip" title="标准模式启用元思考星池 Group 聚合模式">
           <input type="checkbox" id="edMetaGroup" ${a.metaThinkingGroup ? 'checked' : ''} /> 星池 Group 模式
         </label>
       </div>
+      <div class="hint">💡 开启「原生 VCP 记忆桥接」后，被动召回直接按 VCP 端 <code>Agent/${escapeHtml(a.name)}.txt</code> 跑完 <code>::Time/::Group/::RiverMemo/::Rerank+/::Truncate</code> 与 EPA 动态 K；下方 k 值与日记本勾选作为主动检索及降级回退使用。</div>
       <div class="row">
         <label class="field" style="flex:1.4;">核心幽灵锚 coreTags（逗号分隔，最多16个）
           <input class="input" id="edCoreTags" placeholder="例如：核心偏好,架构红线" value="${escapeHtml((Array.isArray(a.coreTags) ? a.coreTags : []).join(', '))}" />
@@ -1424,6 +1440,11 @@ function renderEditor() {
                 metaThinkingGroup: Boolean($('edMetaGroup')?.checked),
                 personaRefreshEnabled: Boolean($('edPersonaRefresh')?.checked),
                 personaRefreshInterval,
+                nativeRagBridgeEnabled: Boolean($('edNativeRagBridge')?.checked),
+                nativeRagIncludeMetaV3: Boolean($('edNativeMetaV3')?.checked),
+                nativeRagIncludeTdb: Boolean($('edNativeTdb')?.checked),
+                nativeRagIncludeMetaV2: Boolean($('edNativeMetaV2')?.checked),
+                nativeRagIncludeTimeline: Boolean($('edNativeTimeline')?.checked),
                 diaries: Array.from(selectedSet),
                 personaText: $('edPersona').value
             }

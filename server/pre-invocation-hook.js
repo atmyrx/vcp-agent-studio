@@ -38,6 +38,8 @@ const SECRETS_PATH = process.env.VCP_STUDIO_SECRETS || path.join(os.homedir(), '
 
 const DEFAULT_K = 5;
 const DEFAULT_MAX_CHARS = 6000;
+const DEFAULT_NATIVE_RAG_MAX_CHARS = 9000;
+const DEFAULT_NATIVE_RAG_TIMEOUT_MS = 9000;
 const DEFAULT_HISTORY_MESSAGES = 6;
 const DEFAULT_MESSAGE_CHARS = 2000;
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -306,9 +308,111 @@ async function fetchOneRingDelta({ agent, secrets, lastSeenId, defaultUserName }
     }
 }
 
+async function fetchNativeRagBridge({ agent, prompt, history, secrets, maxChars }) {
+    const humanToolUrl = String(secrets.humanToolUrl || 'http://127.0.0.1:6007').replace(/\/+$/, '');
+    const humanToolToken = String(secrets.humanToolToken || '').trim();
+    if (!humanToolUrl || !humanToolToken || !isEndpointAllowed(humanToolUrl)) {
+        return { ok: false };
+    }
+
+    const cooldownScope = `native-rag:${humanToolUrl}`;
+    if (inCooldown(cooldownScope, DEFAULT_COOLDOWN_MS)) {
+        return { ok: false };
+    }
+
+    const conversation = history.length
+        ? [...history, { role: 'user', content: prompt }]
+        : [{ role: 'user', content: prompt }];
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DEFAULT_NATIVE_RAG_TIMEOUT_MS);
+    try {
+        const res = await fetch(`${humanToolUrl}/v1/human/tool`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${humanToolToken}`
+            },
+            body: JSON.stringify({
+                name: 'OneRingBridge',
+                arguments: {
+                    command: 'recall',
+                    agentName: agent.name,
+                    query: prompt,
+                    conversation,
+                    includeMetaV3: agent.nativeRagIncludeMetaV3 !== false,
+                    includeTdb: agent.nativeRagIncludeTdb !== false,
+                    includeMetaV2: agent.nativeRagIncludeMetaV2 === true,
+                    includeTimeline: agent.nativeRagIncludeTimeline === true,
+                    maxChars
+                }
+            }),
+            redirect: 'error',
+            signal: controller.signal
+        });
+        if (!res.ok) {
+            markFailure(cooldownScope);
+            return { ok: false };
+        }
+        const raw = await res.json();
+        if (raw?.status === 'error') {
+            markFailure(cooldownScope);
+            return { ok: false };
+        }
+        const data = (raw && typeof raw.result === 'string') ? JSON.parse(raw.result) : raw;
+        if (!data || data.source !== 'vcp-native-rag') {
+            return { ok: false };
+        }
+        clearFailure(cooldownScope);
+
+        const expandedText = String(data.expandedText || '').trim();
+        const metaFormula = typeof data.metaFormula === 'string' ? data.metaFormula.trim() : '';
+        if (!expandedText && !metaFormula) {
+            return { ok: true, text: '', injectedKeys: [] };
+        }
+
+        const blocks = [
+            `[vcp-memory-recall · ${agent.name} · VCP原生管线] 以下按 Agent/${agent.name}.txt 原生配置（::Time/::Group/::RiverMemo/::Rerank+/::Truncate 与 EPA 动态 K）自动召回：`
+        ];
+        if (expandedText) blocks.push(expandedText);
+        if (metaFormula && (!expandedText || !expandedText.includes(metaFormula))) {
+            blocks.push(`[meta]\n${metaFormula}`);
+        }
+        return { ok: true, text: blocks.join('\n'), injectedKeys: [] };
+    } catch {
+        markFailure(cooldownScope);
+        return { ok: false };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 async function fetchMemoryRecall({ agent, prompt, transcriptPath, secrets, sessionState }) {
     if (agent.passiveRecallEnabled === false) return { text: '', injectedKeys: [] };
     if (isTrivialShortInput(prompt)) return { text: '', injectedKeys: [] };
+
+    const history = readConversationTail(transcriptPath, DEFAULT_HISTORY_MESSAGES, DEFAULT_MESSAGE_CHARS);
+    while (history.length && history[history.length - 1].role === 'user'
+        && history[history.length - 1].content.trim() === clampText(prompt, DEFAULT_MESSAGE_CHARS)) {
+        history.pop();
+    }
+
+    // Primary path: VCP native RAG bridge via OneRingBridge.recall (100% aligned with VChat Agent.txt)
+    if (agent.nativeRagBridgeEnabled !== false) {
+        const nativeMaxChars = Number.isSafeInteger(agent.passiveRecallMaxChars)
+            ? Math.max(1000, Math.min(16000, agent.passiveRecallMaxChars))
+            : DEFAULT_NATIVE_RAG_MAX_CHARS;
+        const nativeRes = await fetchNativeRagBridge({
+            agent,
+            prompt,
+            history,
+            secrets,
+            maxChars: nativeMaxChars
+        });
+        if (nativeRes.ok) {
+            return { text: nativeRes.text, injectedKeys: nativeRes.injectedKeys };
+        }
+    }
 
     const diaries = Array.isArray(agent.diaries) ? [...new Set(agent.diaries.filter(Boolean))] : [];
     if (!diaries.length) return { text: '', injectedKeys: [] };
@@ -323,12 +427,6 @@ async function fetchMemoryRecall({ agent, prompt, transcriptPath, secrets, sessi
         : DEFAULT_COOLDOWN_MS;
     if (inCooldown(cooldownScope, cooldownMs)) {
         return { text: '', injectedKeys: [] };
-    }
-
-    const history = readConversationTail(transcriptPath, DEFAULT_HISTORY_MESSAGES, DEFAULT_MESSAGE_CHARS);
-    while (history.length && history[history.length - 1].role === 'user'
-        && history[history.length - 1].content.trim() === clampText(prompt, DEFAULT_MESSAGE_CHARS)) {
-        history.pop();
     }
 
     const kRaw = Number.isSafeInteger(agent.passiveRecallK)
@@ -412,7 +510,7 @@ async function fetchMemoryRecall({ agent, prompt, transcriptPath, secrets, sessi
 }
 
 async function main() {
-    const watchdog = setTimeout(() => silent(), 7000);
+    const watchdog = setTimeout(() => silent(), 11000);
     watchdog.unref();
 
     let hookInput = {};

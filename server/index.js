@@ -31,7 +31,7 @@ const {
     filterAndNormalizeRecords
 } = require('./tcr-utils');
 
-const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.4.0' };
+const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.5.0' };
 const PROTOCOL_VERSION = '2024-11-05';
 const APP_URI = 'ui://vcp-agent-studio/app.html';
 
@@ -500,7 +500,7 @@ const TOOLS = [
             properties: {
                 agentName: { type: 'string', description: 'Owning VCP Agent name (required to prevent cross-window mix-ups, e.g. Nova / Alice).' },
                 mode: { type: 'string', enum: ['create', 'update'], description: 'Operation mode: "create" (default) for a new diary or "update" to patch an existing diary.' },
-                folder: { type: 'string', description: 'Optional diary folder (defaults to agent\'s own folder, e.g. Nova; use 瑶序的知识 / 公共的知识 for knowledge notes).' },
+                folder: { type: 'string', description: 'Optional diary folder (defaults to agent\'s own folder, e.g. Nova; use <Agent>的知识 / 公共的知识 for knowledge notes).' },
                 title: { type: 'string', description: 'Short filename suffix for create (or optional filename filter for update).' },
                 content: { type: 'string', description: 'Diary body text (for create). High information density, structured lists/insights; [HH:MM] is auto-prepended if omitted.' },
                 tags: {
@@ -747,6 +747,11 @@ const TOOLS = [
                 metaThinkingGroup: { type: 'boolean' },
                 personaRefreshEnabled: { type: 'boolean' },
                 personaRefreshInterval: { type: 'integer', minimum: 0, maximum: 50 },
+                nativeRagBridgeEnabled: { type: 'boolean' },
+                nativeRagIncludeMetaV3: { type: 'boolean' },
+                nativeRagIncludeTdb: { type: 'boolean' },
+                nativeRagIncludeMetaV2: { type: 'boolean' },
+                nativeRagIncludeTimeline: { type: 'boolean' },
                 personaText: { type: 'string' }
             },
             required: ['name'],
@@ -1453,7 +1458,12 @@ async function handleToolCall(name, args = {}) {
                 defaultK: 5,
                 defaultAssociate: true,
                 personaRefreshEnabled: true,
-                personaRefreshInterval: 1
+                personaRefreshInterval: 1,
+                nativeRagBridgeEnabled: true,
+                nativeRagIncludeMetaV3: true,
+                nativeRagIncludeTdb: true,
+                nativeRagIncludeMetaV2: false,
+                nativeRagIncludeTimeline: false
             };
             reg.agents.push(entry);
         }
@@ -1480,6 +1490,11 @@ async function handleToolCall(name, args = {}) {
         if (Number.isSafeInteger(args.personaRefreshInterval)) {
             entry.personaRefreshInterval = Math.max(0, Math.min(50, args.personaRefreshInterval));
         }
+        if (typeof args.nativeRagBridgeEnabled === 'boolean') entry.nativeRagBridgeEnabled = args.nativeRagBridgeEnabled;
+        if (typeof args.nativeRagIncludeMetaV3 === 'boolean') entry.nativeRagIncludeMetaV3 = args.nativeRagIncludeMetaV3;
+        if (typeof args.nativeRagIncludeTdb === 'boolean') entry.nativeRagIncludeTdb = args.nativeRagIncludeTdb;
+        if (typeof args.nativeRagIncludeMetaV2 === 'boolean') entry.nativeRagIncludeMetaV2 = args.nativeRagIncludeMetaV2;
+        if (typeof args.nativeRagIncludeTimeline === 'boolean') entry.nativeRagIncludeTimeline = args.nativeRagIncludeTimeline;
         entry.personaFile = personaFile;
 
         if (typeof args.personaText === 'string') {
@@ -1532,7 +1547,12 @@ async function handleToolCall(name, args = {}) {
                 defaultK: 5,
                 defaultAssociate: true,
                 personaRefreshEnabled: true,
-                personaRefreshInterval: 1
+                personaRefreshInterval: 1,
+                nativeRagBridgeEnabled: true,
+                nativeRagIncludeMetaV3: true,
+                nativeRagIncludeTdb: true,
+                nativeRagIncludeMetaV2: false,
+                nativeRagIncludeTimeline: false
             };
             reg.agents.push(entry);
         } else {

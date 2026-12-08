@@ -1,9 +1,10 @@
 'use strict';
 
 /**
- * OneRingBridge — In-process direct hybridservice plugin for safe OneRing read/record.
- * Runs inside vcp-main and reuses OneRingDB's singleton SQLite connection cache
- * to eliminate cross-process SQLite lock contention.
+ * OneRingBridge — In-process direct hybridservice plugin for safe OneRing read/record
+ * and VCP-native RAGDiaryPlugin memory recall bridging.
+ * Runs inside vcp-main and reuses OneRingDB / RAGDiaryPlugin singletons in-process
+ * to eliminate cross-process SQLite lock contention and avoid modifying VCP core files.
  */
 
 const path = require('node:path');
@@ -156,6 +157,218 @@ async function handleList() {
     };
 }
 
+let cachedRagPlugin = null;
+function getRagDiaryPlugin() {
+    if (cachedRagPlugin) return cachedRagPlugin;
+    try {
+        cachedRagPlugin = require('../RAGDiaryPlugin/RAGDiaryPlugin.js');
+        return cachedRagPlugin;
+    } catch {
+        return null;
+    }
+}
+
+function resolveAgentFilePath(agentName) {
+    const rawDir = String(runtimeConfig.AGENT_DIR_PATH || process.env.AGENT_DIR_PATH || '').trim();
+    const agentDir = rawDir
+        ? (path.isAbsolute(rawDir) ? rawDir : path.resolve(projectBasePath, rawDir))
+        : path.join(projectBasePath, 'Agent');
+    return path.join(agentDir, `${agentName}.txt`);
+}
+
+function extractAgentMemoryLines(rawText, options = {}) {
+    const {
+        includeMetaV3 = true,
+        includeTdb = true,
+        includeMetaV2 = false,
+        includeTimeline = false
+    } = options;
+
+    const clean = String(rawText || '').replace(/^\uFEFF/, '');
+    let region = '';
+    const startTag = '<---VCP记忆思维区Start--->';
+    const endTag = '<---VCP记忆思维区End--->';
+    const startIdx = clean.indexOf(startTag);
+    const endIdx = clean.indexOf(endTag);
+    if (startIdx >= 0 && endIdx > startIdx) {
+        region = clean.slice(startIdx + startTag.length, endIdx);
+    } else {
+        // Fallback: take header section before OneRing / Persona section
+        const lines = clean.split(/\r?\n/);
+        const head = [];
+        for (const line of lines) {
+            if (/OneRing|##\s*核心身份|角色核心|AgentSoul/i.test(line)) break;
+            head.push(line);
+            if (head.length >= 25) break;
+        }
+        region = head.join('\n');
+    }
+
+    const kept = [];
+    let placeholderCount = 0;
+    for (const rawLine of region.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (/^[—\-=]+.*[—\-=]+$/.test(line)) continue;
+        if (/\[\[OneRing/i.test(line) || /\{\{[^}]+\}\}/.test(line)) continue;
+
+        const isMetaV3 = /\[\[VCP元思考V3/i.test(line);
+        const isMetaV2 = !isMetaV3 && /\[\[VCP元思考/i.test(line);
+        const isTimeline = /\[\[VCPTimeLine/i.test(line);
+        const isTdb = /《《[^》]*知识库[^》]*》》|\[\[[^\]]*知识库[^\]]*\]\]/.test(line);
+        const isDiaryOrLicense = /\[\[[^\]]*日记本[^\]]*\]\]|《《[^》]*日记本[^》]*》》|<<[^>]+>>|\[\[AIMemo\s*=\s*True\]\]/i.test(line);
+
+        if (isMetaV3) {
+            if (includeMetaV3) { kept.push(line); placeholderCount++; }
+            continue;
+        }
+        if (isMetaV2) {
+            if (includeMetaV2) { kept.push(line); placeholderCount++; }
+            continue;
+        }
+        if (isTimeline) {
+            if (includeTimeline) { kept.push(line); placeholderCount++; }
+            continue;
+        }
+        if (isTdb) {
+            if (includeTdb) { kept.push(line); placeholderCount++; }
+            continue;
+        }
+        if (isDiaryOrLicense) {
+            kept.push(line);
+            if (!/\[\[AIMemo\s*=\s*True\]\]/i.test(line)) placeholderCount++;
+        }
+    }
+
+    return { blockText: kept.join('\n'), placeholderCount };
+}
+
+function cleanExpandedMemoryText(text) {
+    return String(text || '')
+        .replace(/<!--\s*VCP_RAG_BLOCK_[\s\S]*?-->/g, '')
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/\r\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
+async function handleRecall(args) {
+    const startedAt = Date.now();
+    const agentName = sanitizeAgentName(args.agentName || args.agent || args.maid);
+    if (!agentName) {
+        return { status: 'error', error: 'Invalid or missing agentName.' };
+    }
+    const query = String(args.query || '').trim();
+    if (!query) {
+        return { status: 'error', error: 'Missing query.' };
+    }
+
+    const ragPlugin = getRagDiaryPlugin();
+    if (!ragPlugin || typeof ragPlugin.processMessages !== 'function') {
+        return { status: 'error', error: 'RAGDiaryPlugin singleton unavailable.' };
+    }
+
+    const agentFile = resolveAgentFilePath(agentName);
+    if (!fs.existsSync(agentFile)) {
+        return { status: 'error', error: `Agent config file not found: Agent/${agentName}.txt` };
+    }
+
+    const includeMetaV3 = args.includeMetaV3 !== false;
+    const includeTdb = args.includeTdb !== false;
+    const includeMetaV2 = args.includeMetaV2 === true;
+    const includeTimeline = args.includeTimeline === true;
+    const parsedMaxChars = Number.parseInt(args.maxChars, 10);
+    const maxChars = Number.isSafeInteger(parsedMaxChars)
+        ? Math.max(1000, Math.min(16000, parsedMaxChars))
+        : 9000;
+
+    const rawAgentText = fs.readFileSync(agentFile, 'utf8');
+    const { blockText, placeholderCount } = extractAgentMemoryLines(rawAgentText, {
+        includeMetaV3,
+        includeTdb,
+        includeMetaV2,
+        includeTimeline
+    });
+    if (!blockText || placeholderCount === 0) {
+        return {
+            status: 'success',
+            result: JSON.stringify({
+                agentName,
+                source: 'vcp-native-rag',
+                expandedText: '',
+                metaFormula: null,
+                placeholderCount: 0,
+                elapsedMs: Date.now() - startedAt
+            })
+        };
+    }
+
+    const conv = [];
+    if (Array.isArray(args.conversation)) {
+        for (const m of args.conversation.slice(-12)) {
+            if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
+            const c = String(m.content || '').trim();
+            if (c) conv.push({ role: m.role, content: c });
+        }
+    }
+    if (!conv.length || conv[conv.length - 1].role !== 'user' || conv[conv.length - 1].content !== query) {
+        conv.push({ role: 'user', content: query });
+    }
+
+    const syntheticMessages = [
+        { role: 'system', content: blockText },
+        ...conv
+    ];
+
+    const processed = await ragPlugin.processMessages(syntheticMessages);
+    const outMessages = Array.isArray(processed) ? processed : syntheticMessages;
+
+    let expandedText = '';
+    let metaFormula = null;
+    if (outMessages[0] && typeof outMessages[0].content === 'string') {
+        expandedText = cleanExpandedMemoryText(outMessages[0].content);
+    }
+
+    // Capture ephemeral V3 formula if emitted as a separate message
+    for (let i = 1; i < outMessages.length; i++) {
+        const msg = outMessages[i];
+        if (!msg || typeof msg.content !== 'string') continue;
+        if (msg.__vcpMetaThinkingV3__ === true || /^\s*\$\$势陷\[/.test(msg.content)) {
+            metaFormula = msg.content.trim();
+            break;
+        }
+    }
+
+    // If V3 replaced in-place inside expandedText, keep it intact (and also surface in metaFormula)
+    if (!metaFormula && expandedText) {
+        const inlineV3 = expandedText.match(/\$\$势陷\[[^\n]+\$\$/);
+        if (inlineV3) metaFormula = inlineV3[0].trim();
+    }
+
+    // Strip any unexpanded placeholder lines (e.g. if a disabled feature didn't expand)
+    expandedText = expandedText
+        .split('\n')
+        .filter(line => !/^\s*(?:思维拓扑:)?\[\[VCP(?:元思考|TimeLine)[^\]]*\]\]\s*$/i.test(line))
+        .join('\n')
+        .trim();
+
+    if (expandedText.length > maxChars) {
+        expandedText = `${expandedText.slice(0, maxChars - 1)}…`;
+    }
+
+    return {
+        status: 'success',
+        result: JSON.stringify({
+            agentName,
+            source: 'vcp-native-rag',
+            expandedText,
+            metaFormula,
+            placeholderCount,
+            elapsedMs: Date.now() - startedAt
+        })
+    };
+}
+
 async function processToolCall(args = {}) {
     if (!initialized) {
         await initialize({});
@@ -165,7 +378,8 @@ async function processToolCall(args = {}) {
         if (command === 'read') return await handleRead(args);
         if (command === 'record') return await handleRecord(args);
         if (command === 'list') return await handleList();
-        return { status: 'error', error: `Unsupported command: ${command || '(empty)'}. Use read, record, or list.` };
+        if (command === 'recall') return await handleRecall(args);
+        return { status: 'error', error: `Unsupported command: ${command || '(empty)'}. Use read, record, list, or recall.` };
     } catch (err) {
         return { status: 'error', error: err?.message || 'OneRingBridge execution failed.' };
     }

@@ -1,10 +1,10 @@
 {
   "manifestVersion": "1.0.0",
   "name": "OneRingBridge",
-  "version": "1.0.0",
-  "displayName": "OneRing 跨端短期记忆桥",
-  "description": "进程内安全读写 OneRing 短期跨端消息流水与 OneRingMemo 摘要，供外部客户端（如 Antigravity）经 /v1/human/tool 实现双向短期记忆同步，零跨进程 SQLite 锁竞争。",
-  "author": "瑶序@冬竹子（翔）",
+  "version": "1.1.0",
+  "displayName": "OneRing 与原生记忆桥",
+  "description": "进程内安全读写 OneRing 短期跨端消息流水与 OneRingMemo 摘要，并提供原生 RAGDiaryPlugin 记忆召回桥接（完整对齐 Agent.txt 中的 ::Time/::Group/::RiverMemo/::Rerank+/::Truncate、EPA 动态 K、TDB 冷库与元思考 V3），零跨进程 SQLite 锁竞争，零改动 VCP 核心源码。",
+  "author": "VCP Agent Studio",
   "pluginType": "hybridservice",
   "entryPoint": {
     "type": "nodejs",
@@ -12,7 +12,7 @@
   },
   "communication": {
     "protocol": "direct",
-    "timeout": 15000
+    "timeout": 20000
   },
   "capabilities": {
     "invocationCommands": [
@@ -39,6 +39,20 @@
         "commandIdentifier": "list",
         "description": "列出当前已有 OneRing 数据库或摘要的所有 Agent 名称。",
         "parameters": []
+      },
+      {
+        "commandIdentifier": "recall",
+        "description": "按 VCP 原生 RAGDiaryPlugin 管线执行记忆召回：直接读取 Agent/<agentName>.txt 中的记忆占位符（完整支持 ::Time、::Group、::RiverMemo、::Rerank+、::Truncate、EPA 动态 K、TDB 冷知识库与元思考 V3），与 VChat 端 100% 对齐。",
+        "parameters": [
+          { "name": "agentName", "type": "string", "required": true, "description": "Agent 名称（如 Nova），对应 Agent/<agentName>.txt" },
+          { "name": "query", "type": "string", "required": true, "description": "当前用户提问" },
+          { "name": "conversation", "type": "array", "required": false, "description": "近期对话上下文 [{role, content}]，末条应为当前用户消息" },
+          { "name": "includeMetaV3", "type": "boolean", "required": false, "description": "是否包含 [[VCP元思考V3...]]，默认 true" },
+          { "name": "includeTdb", "type": "boolean", "required": false, "description": "是否包含 TDB 冷知识库占位符，默认 true" },
+          { "name": "includeMetaV2", "type": "boolean", "required": false, "description": "是否包含旧版 V2 元思考链占位符，默认 false" },
+          { "name": "includeTimeline", "type": "boolean", "required": false, "description": "是否包含 [[VCPTimeLine::...]] 占位符，默认 false" },
+          { "name": "maxChars", "type": "integer", "required": false, "description": "返回展开文本最大字符数，默认 9000" }
+        ]
       }
     ]
   }

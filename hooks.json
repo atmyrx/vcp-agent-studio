@@ -11,7 +11,7 @@
       {
         "type": "command",
         "command": "node ./server/pre-invocation-hook.js",
-        "timeout": 8
+        "timeout": 12
       }
     ],
     "Stop": [

@@ -15,6 +15,7 @@
   - **被动召回**：每条实质新提问由 `PreInvocation` 钩子自动按当前会话所属 Agent 召回相关日记（`[vcp-memory-recall]`），与当前话题无关时直接忽略，引用历史结论前以实文为准。
   - **主动深查**：提及过往配置、项目、历史决策或需要幽灵锚点精准召回时，主动调用 `vcp_memory_search(agentName="<当前Agent>", ...)`；无记录则明说暂无，严禁脑补。
 - **V工程同库施工**：涉及已登记在 VCPChat V工程中的项目时，优先通过 `vcp_projectforge(agentName="<当前Agent>", ...)` 查工程/待办、做符号定位或提交改动快照，使反重力与 VCPChat 看板实时同步；遵守单写者原则，不与 VCPChat 并发改同一文件。
+- **本地文件原生工具优先**：读写/修改本地普通文件（如 `Agent/*.txt`、配置文件、文档等非 V工程台账内文件）时，**优先使用反重力原生工具**（`read_file`、`edit_file`、`write_file`），避免绕道调用 `vcp_call_tool` 下的 `ServerFileOperator` / `ServerPowerShellExecutor`（后者会在 VCPChat 侧弹出审批，跨窗口易漏看）。仅当原生工具受限、或需同步 `projectforge.db` / 调用 VCP 专属业务能力时，再走 VCP 工具。
 - **OneRing 短期流水（自动回写优先）**：常规对话每轮正常结束后由 `Stop` 钩子自动精炼回写 OneRing（来源标记 `Antigravity`，自动折叠代码块并防双写），无需每轮手动调用；仅在需要写入定制化跨端决策/批次号摘要时按需手动调 `vcp_onering_sync(agentName="<当前Agent>", ...)`，**严禁把大段原始代码或冗长终端日志灌入 OneRing**。
 
 ## 3. 主动写日记统一规范（对齐 VCP 浪潮日记哲学）
