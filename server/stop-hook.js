@@ -7,7 +7,7 @@
  *   1. Keep the local VCP topic registry (`agents/topics.json`) up to date
  *      with latest activity time & snippet (strictly scoped to VCP Agent chats).
  *   2. Automatically sync a concise turn summary back to OneRing via
- *      `OneRingBridge` (frontendSource="Antigravity") when enabled for the
+ *      `AntigravityBridge` (frontendSource="Antigravity") when enabled for the
  *      owning Agent — deduplicated and skipped if the model already called
  *      `vcp_onering_sync` manually in this turn.
  *   3. Best-effort align left-sidebar `[AgentName]` prefix if ConversationService
@@ -186,7 +186,7 @@ async function syncTurnToOneRing({ agent, defaultUserName, convId, transcriptPat
                 Authorization: `Bearer ${humanToolToken}`
             },
             body: JSON.stringify({
-                name: 'OneRingBridge',
+                name: 'AntigravityBridge',
                 arguments: {
                     command: 'record',
                     agentName: agent.name,

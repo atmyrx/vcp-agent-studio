@@ -256,7 +256,7 @@ function filterAndNormalizeRecords(records, opts = {}) {
 
     const result = [];
     for (const raw of (Array.isArray(records) ? records : [])) {
-        if (!includeOneRing && String(raw?.toolName || '') === 'OneRingBridge') {
+        if (!includeOneRing && String(raw?.toolName || '') === 'AntigravityBridge') {
             continue;
         }
         const item = normalizeToolCallRecord(raw, { includeDetail: false, nowDate });

@@ -1,14 +1,14 @@
 {
   "manifestVersion": "1.0.0",
-  "name": "OneRingBridge",
+  "name": "AntigravityBridge",
   "version": "1.1.0",
-  "displayName": "OneRing 与原生记忆桥",
+  "displayName": "反重力桥接插件",
   "description": "进程内安全读写 OneRing 短期跨端消息流水与 OneRingMemo 摘要，并提供原生 RAGDiaryPlugin 记忆召回桥接（完整对齐 Agent.txt 中的 ::Time/::Group/::RiverMemo/::Rerank+/::Truncate、EPA 动态 K、TDB 冷库与元思考 V3），零跨进程 SQLite 锁竞争，零改动 VCP 核心源码。",
   "author": "VCP Agent Studio",
   "pluginType": "hybridservice",
   "entryPoint": {
     "type": "nodejs",
-    "script": "OneRingBridge.js"
+    "script": "AntigravityBridge.js"
   },
   "communication": {
     "protocol": "direct",

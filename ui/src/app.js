@@ -232,7 +232,7 @@ function renderHealth() {
         ['日记', h.memoryApi],
         ['插件', h.humanTool],
         ['V工程', h.projectForge],
-        ['OneRing', h.oneRingBridge]
+        ['桥接', h.antigravityBridge]
     ];
     el.innerHTML = items.map(([label, ok]) =>
         `<span class="health-pill" title="${label}: ${ok ? '在线' : '未连通'}"><span class="dot ${ok ? 'ok' : 'err'}"></span>${label}</span>`
@@ -1318,7 +1318,7 @@ function renderEditor() {
           <span>重注间隔(轮)</span>
           <input class="input" id="edPersonaInterval" type="number" min="0" max="50" value="${Number.isSafeInteger(a.personaRefreshInterval) ? a.personaRefreshInterval : 1}" style="width:46px;padding:1px 4px;text-align:center;" />
         </label>
-        <label class="toggle-chip" title="直接通过 OneRingBridge.recall 走 VChat 原生 RAGDiaryPlugin 管线（完整对齐 Agent.txt 的 ::Time/::Group/::RiverMemo/::Rerank+/::Truncate 与 EPA 动态 K，无需手动调 K）；失败或未升级时自动回退下方 /v1/memory/search">
+        <label class="toggle-chip" title="直接通过 AntigravityBridge.recall 走 VChat 原生 RAGDiaryPlugin 管线（完整对齐 Agent.txt 的 ::Time/::Group/::RiverMemo/::Rerank+/::Truncate 与 EPA 动态 K，无需手动调 K）；失败或未安装时自动回退下方 /v1/memory/search">
           <input type="checkbox" id="edNativeRagBridge" ${a.nativeRagBridgeEnabled !== false ? 'checked' : ''} /> 原生 VCP 记忆桥接
         </label>
         <label class="toggle-chip" title="原生桥接时一并注入 Agent.txt 中的 [[VCP元思考V3:...]] 符号罗盘（<40 token）">

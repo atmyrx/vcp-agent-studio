@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * OneRingBridge — In-process direct hybridservice plugin for safe OneRing read/record
+ * AntigravityBridge — In-process direct hybridservice plugin for safe OneRing read/record
  * and VCP-native RAGDiaryPlugin memory recall bridging.
  * Runs inside vcp-main and reuses OneRingDB / RAGDiaryPlugin singletons in-process
  * to eliminate cross-process SQLite lock contention and avoid modifying VCP core files.
@@ -52,7 +52,7 @@ async function initialize(config = {}) {
         projectBasePath = config.PROJECT_BASE_PATH;
     }
     initialized = true;
-    console.log('[OneRingBridge] Direct hybridservice initialized.');
+    console.log('[AntigravityBridge] Direct hybridservice initialized.');
 }
 
 async function handleRead(args) {
@@ -381,13 +381,13 @@ async function processToolCall(args = {}) {
         if (command === 'recall') return await handleRecall(args);
         return { status: 'error', error: `Unsupported command: ${command || '(empty)'}. Use read, record, list, or recall.` };
     } catch (err) {
-        return { status: 'error', error: err?.message || 'OneRingBridge execution failed.' };
+        return { status: 'error', error: err?.message || 'AntigravityBridge execution failed.' };
     }
 }
 
 async function shutdown() {
     initialized = false;
-    console.log('[OneRingBridge] Direct hybridservice shut down.');
+    console.log('[AntigravityBridge] Direct hybridservice shut down.');
 }
 
 module.exports = {

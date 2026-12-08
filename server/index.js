@@ -8,7 +8,7 @@
  *   - Side-pane & sidebar interactive UI (`ui://vcp-agent-studio/app.html`)
  *     for one-click VCP Agent avatar switching & multi-agent management.
  *   - Read-only RiverMemo search (`POST /v1/memory/search` on port 6005).
- *   - Bi-directional OneRing short-term sync (`OneRingBridge` via port 6007).
+ *   - Bi-directional OneRing short-term sync & native RAG recall (`AntigravityBridge` via port 6007).
  *   - Shared-database ProjectForge (`ProjectForge` forwarded to live VCPChat via port 6007).
  *   - Generic VCP plugin calls (`DailyNote`, `TopicSponsor`, custom plugins via port 6007).
  */
@@ -31,7 +31,7 @@ const {
     filterAndNormalizeRecords
 } = require('./tcr-utils');
 
-const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.5.0' };
+const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.5.1' };
 const PROTOCOL_VERSION = '2024-11-05';
 const APP_URI = 'ui://vcp-agent-studio/app.html';
 
@@ -242,7 +242,7 @@ async function callMemorySearch(body, timeoutMs = 15000) {
 
 async function probeHealth() {
     const secrets = loadSecrets();
-    const health = { memoryApi: false, humanTool: false, projectForge: false, oneRingBridge: false };
+    const health = { memoryApi: false, humanTool: false, projectForge: false, antigravityBridge: false };
 
     try {
         const r = await fetchJsonWithTimeout(`${secrets.vcpUrl}/v1/memory/search`, {
@@ -255,9 +255,9 @@ async function probeHealth() {
     } catch { health.memoryApi = false; }
 
     try {
-        const r = await callHumanTool('OneRingBridge', { command: 'list' }, 4000);
+        const r = await callHumanTool('AntigravityBridge', { command: 'list' }, 4000);
         health.humanTool = true;
-        health.oneRingBridge = (r?.status === 'success' || Boolean(r?.result));
+        health.antigravityBridge = (r?.status === 'success' || Boolean(r?.result));
     } catch (err) {
         if (String(err.message).includes('HTTP 4') || String(err.message).includes('HTTP 5')) {
             health.humanTool = true;
@@ -971,7 +971,7 @@ async function handleToolCall(name, args = {}) {
         const target = String(args.agentName || agent?.name || '').trim();
         if (!target) return { isError: true, content: [{ type: 'text', text: 'No agentName provided or active.' }] };
         const limit = Number.isSafeInteger(args.limit) ? args.limit : (agent?.oneRingReadLimit || 10);
-        const raw = await callHumanTool('OneRingBridge', { command: 'read', agentName: target, limit });
+        const raw = await callHumanTool('AntigravityBridge', { command: 'read', agentName: target, limit });
         const parsed = unwrapToolPayload(raw);
         return {
             content: [{ type: 'text', text: typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2) }],
@@ -984,7 +984,7 @@ async function handleToolCall(name, args = {}) {
         const agent = findAgent(reg, args.agentName);
         const target = String(args.agentName || agent?.name || '').trim();
         if (!target) return { isError: true, content: [{ type: 'text', text: 'No agentName provided or active.' }] };
-        const raw = await callHumanTool('OneRingBridge', {
+        const raw = await callHumanTool('AntigravityBridge', {
             command: 'record',
             agentName: target,
             userText: args.userText || '',
@@ -1408,7 +1408,7 @@ async function handleToolCall(name, args = {}) {
         let oneRingError = null;
         if (args.includeOneRing !== false && agent.oneRingEnabled !== false) {
             try {
-                const raw = await callHumanTool('OneRingBridge', {
+                const raw = await callHumanTool('AntigravityBridge', {
                     command: 'read',
                     agentName: agent.name,
                     limit: agent.oneRingReadLimit || 8
@@ -1589,7 +1589,7 @@ async function handleToolCall(name, args = {}) {
         }
         const limit = Number.isSafeInteger(args.limit) ? Math.max(1, Math.min(20, args.limit)) : 5;
         try {
-            const raw = await callHumanTool('OneRingBridge', { command: 'read', agentName: target, limit }, 6000);
+            const raw = await callHumanTool('AntigravityBridge', { command: 'read', agentName: target, limit }, 6000);
             const parsed = unwrapToolPayload(raw);
             const rawMsgs = Array.isArray(parsed?.messages)
                 ? parsed.messages

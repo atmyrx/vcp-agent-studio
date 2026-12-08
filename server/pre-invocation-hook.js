@@ -6,7 +6,7 @@
  *   1. Passive RiverMemo memory recall (POST /v1/memory/search, aligned with VCP official
  *      k=5 / maxChars=6000 / history=6 / 30s cooldown, multi-agent isolated).
  *   2. Mid-session OneRing cross-client incremental patch (mirrors VCP native timeInsertMiddle):
- *      concurrently checks local OneRingBridge for new messages from other frontends
+ *      concurrently checks local AntigravityBridge for new messages from other frontends
  *      (e.g. Vchat / WeCom) since lastSeenOneRingId and injects only the delta (0 chars if none).
  *
  * Always non-blocking: every failure path prints `{}` and exits 0.
@@ -253,7 +253,7 @@ async function fetchOneRingDelta({ agent, secrets, lastSeenId, defaultUserName }
                 Authorization: `Bearer ${humanToolToken}`
             },
             body: JSON.stringify({
-                name: 'OneRingBridge',
+                name: 'AntigravityBridge',
                 arguments: { command: 'read', agentName: agent.name, limit: 8 }
             }),
             redirect: 'error',
@@ -334,7 +334,7 @@ async function fetchNativeRagBridge({ agent, prompt, history, secrets, maxChars 
                 Authorization: `Bearer ${humanToolToken}`
             },
             body: JSON.stringify({
-                name: 'OneRingBridge',
+                name: 'AntigravityBridge',
                 arguments: {
                     command: 'recall',
                     agentName: agent.name,
@@ -397,7 +397,7 @@ async function fetchMemoryRecall({ agent, prompt, transcriptPath, secrets, sessi
         history.pop();
     }
 
-    // Primary path: VCP native RAG bridge via OneRingBridge.recall (100% aligned with VChat Agent.txt)
+    // Primary path: VCP native RAG bridge via AntigravityBridge.recall (100% aligned with VChat Agent.txt)
     if (agent.nativeRagBridgeEnabled !== false) {
         const nativeMaxChars = Number.isSafeInteger(agent.passiveRecallMaxChars)
             ? Math.max(1000, Math.min(16000, agent.passiveRecallMaxChars))

@@ -14,7 +14,7 @@
 
 | 能力 | 反重力端对接方式 | 实际效果 & 与 VCP 原生相比 |
 | :--- | :--- | :--- |
-| **被动记忆召回 & 主动日记** | **双通道架构**：优先经 `OneRingBridge.recall`（进程内直调 VCP 原生 `RAGDiaryPlugin.processMessages()`），直接读取 `Agent/<角色>.txt` 原生占位符配置，完整支持 `::Time / ::Group / ::RiverMemo / ::Rerank+ / ::Truncate`、EPA 动态 K、TDB 冷知识库与元思考 V3；未安装/超时或关闭桥接时自动平滑回退 `/v1/memory/search` 标准通道（透传 `k`、联想共现、`coreTags` 与 `metaThinking`）+ `vcp_memory_search` / `vcp_diary_write` | 开启原生桥接后**与 VCPChat 原生 RAG 召回管线 100% 同源对齐**（零改动 VCP 官方核心源码，侧边面板可按角色独立开关 V3 / TDB / 旧版 V2 / 时间线）；与 VCPChat 的唯一差异仅在于反重力作为外部宿主无法每轮动态折叠历史注入（Context Folding）。 |
+| **被动记忆召回 & 主动日记** | **双通道架构**：优先经 `AntigravityBridge.recall`（进程内直调 VCP 原生 `RAGDiaryPlugin.processMessages()`），直接读取 `Agent/<角色>.txt` 原生占位符配置，完整支持 `::Time / ::Group / ::RiverMemo / ::Rerank+ / ::Truncate`、EPA 动态 K、TDB 冷知识库与元思考 V3；未安装/超时或关闭桥接时自动平滑回退 `/v1/memory/search` 标准通道（透传 `k`、联想共现、`coreTags` 与 `metaThinking`）+ `vcp_memory_search` / `vcp_diary_write` | 开启原生桥接后**与 VCPChat 原生 RAG 召回管线 100% 同源对齐**（零改动 VCP 官方核心源码，侧边面板可按角色独立开关 V3 / TDB / 旧版 V2 / 时间线）；与 VCPChat 的唯一差异仅在于反重力作为外部宿主无法每轮动态折叠历史注入（Context Folding）。 |
 | **OneRing 跨端自动同步** | `SessionStart` 开场注入近期流水 + `Stop` 钩子每轮精炼回写（自动折叠代码块并防双写）+ 面板速览 | 不像在 VCPChat 里直接看完整聊天记录那样事无巨细，而是同步精炼的结论与进度，实现 **VCPChat 与反重力消息互通**。 |
 | **调用 VCP 插件与 V 工程** | `vcp_call_tool` 直连 VCPToolBox HumanTool + `vcp_projectforge` 直连同库 `projectforge.db` | 在反重力里可直接调用已配置的 VCP 插件，并用 ProjectForge 做符号定位、原子改码、留存批次快照，VCPChat 的 V 工程看板实时可见同一份事实源。 |
 
@@ -60,12 +60,12 @@ git clone https://github.com/atmyrx/vcp-agent-studio.git ~/.gemini/config/plugin
 ```
 *(Windows PowerShell 路径：`%USERPROFILE%\.gemini\config\plugins\vcp-agent-studio`)*
 
-### 安装配套 VCPToolBox 插件（启用 OneRing 跨端同步 & 原生 VCP 记忆桥接必选）
-由于 VCP 原生 `OneRing` 与 `RAGDiaryPlugin` 是进程内消息预处理器（不直接对外暴露完整的 `::Time / ::Group / ::Rerank+ / ::Truncate` 与 EPA 动态 K HTTP 参数），本仓库在 [`vcp-plugins/OneRingBridge/`](./vcp-plugins/OneRingBridge/) 中附带了一个轻量进程内桥接插件（`v1.1.0`，直接复用原生 `OneRingDB.js` / `OneRingMemo.js` / `RAGDiaryPlugin.js` 单例，零 SQLite 锁竞争、零改动 VCP 核心源码）：
+### 安装配套 VCPToolBox 插件（`AntigravityBridge` 反重力桥接插件）
+由于 VCP 原生 `OneRing` 与 `RAGDiaryPlugin` 是进程内消息预处理器（不直接对外暴露完整的 `::Time / ::Group / ::Rerank+ / ::Truncate` 与 EPA 动态 K HTTP 参数），本仓库在 [`vcp-plugins/AntigravityBridge/`](./vcp-plugins/AntigravityBridge/) 中附带了一个轻量进程内桥接插件（`v1.1.0`，直接复用原生 `OneRingDB.js` / `OneRingMemo.js` / `RAGDiaryPlugin.js` 单例，零 SQLite 锁竞争、零改动 VCP 核心源码）：
 
 ```bash
 # 将配套桥接插件复制到本机 VCPToolBox 的 Plugin 目录后重启 VCPToolBox
-cp -r vcp-plugins/OneRingBridge /path/to/VCPToolBox/Plugin/OneRingBridge
+cp -r vcp-plugins/AntigravityBridge /path/to/VCPToolBox/Plugin/AntigravityBridge
 ```
 
 *(如果暂时不需要 OneRing 跨端同步或原生 RAG 桥接，可跳过此步，被动召回会自动降级走标准 `/v1/memory/search` 通道，日记读写、V 工程与工具实况均不受影响。)*
@@ -112,7 +112,7 @@ vcp-agent-studio/
 ├── ui/                                 # 面板前端源码 (如需二次开发可在此构建)
 ├── agents/registry.example.json        # 角色台账示例模板
 ├── docs/vcp-studio-secrets.example.json
-└── vcp-plugins/OneRingBridge/          # 配套 VCPToolBox 进程内 OneRing 桥接插件
+└── vcp-plugins/AntigravityBridge/      # 配套 VCPToolBox 进程内反重力桥接插件（OneRing + 原生 RAG）
 ```
 
 ### 二次开发（修改侧边面板 UI）

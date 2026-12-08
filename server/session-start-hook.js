@@ -53,7 +53,7 @@ async function fetchOneRing(agent) {
                 'Authorization': `Bearer ${token}`
             },
             body: JSON.stringify({
-                name: 'OneRingBridge',
+                name: 'AntigravityBridge',
                 arguments: {
                     command: 'read',
                     agentName: agent.name,
