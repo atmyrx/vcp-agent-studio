@@ -30,8 +30,13 @@ const {
     normalizeToolCallRecord,
     filterAndNormalizeRecords
 } = require('./tcr-utils');
+const {
+    hasGatewayConfig,
+    resolveGatewayUrl,
+    invokeProjectForgeV5
+} = require('./projectforge-v5');
 
-const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.5.1' };
+const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.6.0' };
 const PROTOCOL_VERSION = '2024-11-05';
 const APP_URI = 'ui://vcp-agent-studio/app.html';
 
@@ -58,7 +63,10 @@ function loadSecrets() {
         memoryToken: String(raw.memoryToken || '').trim(),
         humanToolToken: String(raw.humanToolToken || '').trim(),
         vcpToolBoxRoot: String(raw.vcpToolBoxRoot || ''),
-        vcpChatRoot: String(raw.vcpChatRoot || '')
+        vcpChatRoot: String(raw.vcpChatRoot || ''),
+        forgeGatewayUrl: String(raw.forgeGatewayUrl || '').trim().replace(/\/+$/, ''),
+        forgeGatewayPort: raw.forgeGatewayPort ?? null,
+        forgeGatewayToken: String(raw.forgeGatewayToken || '').trim()
     };
 }
 
@@ -242,7 +250,7 @@ async function callMemorySearch(body, timeoutMs = 15000) {
 
 async function probeHealth() {
     const secrets = loadSecrets();
-    const health = { memoryApi: false, humanTool: false, projectForge: false, antigravityBridge: false };
+    const health = { memoryApi: false, humanTool: false, projectForge: false, projectForgeMode: 'offline', antigravityBridge: false };
 
     try {
         const r = await fetchJsonWithTimeout(`${secrets.vcpUrl}/v1/memory/search`, {
@@ -264,10 +272,28 @@ async function probeHealth() {
         }
     }
 
-    if (health.humanTool) {
+    if (hasGatewayConfig(secrets)) {
+        try {
+            const gwToken = secrets.forgeGatewayToken || String(process.env.PROJECTFORGE_MCP_TOKEN || '').trim();
+            const gwRes = await fetchJsonWithTimeout(`${resolveGatewayUrl(secrets)}/projectforge/mcp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${gwToken}` },
+                body: JSON.stringify({ name: 'pf_list_workspaces', args: { maid: 'health-probe' } })
+            }, 3000);
+            if (gwRes.ok) {
+                health.projectForge = true;
+                health.projectForgeMode = 'gateway';
+            }
+        } catch { /* fallback to HumanTool probe below */ }
+    }
+
+    if (!health.projectForge && health.humanTool) {
         try {
             const pf = await callHumanTool('ProjectForge', { command: 'ListWorkspaces' }, 5000);
-            health.projectForge = Boolean(pf && pf.status !== 'error');
+            if (pf && pf.status !== 'error') {
+                health.projectForge = true;
+                health.projectForgeMode = 'humantool';
+            }
         } catch { health.projectForge = false; }
     }
     return health;
@@ -547,13 +573,14 @@ const TOOLS = [
     },
     {
         name: 'vcp_projectforge',
-        description: 'Call VCPChat live ProjectForge (V工程) via VCPToolBox HumanTool, sharing the exact same `projectforge.db` with VCPChat UI (projects, todos, AST Outline/FindSymbol/Trace/Query, EditCode snapshots, diffs, rollback, reports). Pass `agentName` to lock the caller maid across concurrent conversations.',
+        description: 'Call VCPChat live ProjectForge V5 (V工程), sharing the exact same `projectforge.db`. Supports dual-track transport: optional direct `forgeGateway` (set `forgeGatewayUrl`/`forgeGatewayPort` + `forgeGatewayToken`) with safe automatic fallback to VCPToolBox HumanTool (`:6007`). V5 highlights: `Query` (12 structural primitives + `q.stageEdit` dry-run capsule + `commit:true` & `reason` direct atomic write), `EditCode` (`edits` / `path=file#symbol` / cross-file atomic `files` batch / `capsuleId` + `draftEdits`/`fixes`/`acceptFix`), `UpdateHome` (project homepage sections & `main:true`), `References`, `MountRepo`/`ListMounts`/`RemoveMount`/`FederatedImpact`, `EvalSymbol`, `Bash`, and `Search` (via `forgeGateway`). Never blindly retry uncertain writes.',
         inputSchema: {
             type: 'object',
             properties: {
-                command: { type: 'string', description: 'ProjectForge command name (e.g. ListWorkspaces, ListProjects, GetProject, CreateProject, UpdateTodos, ReadCode, Outline, FindSymbol, Trace, Query, EditCode, ResolveEdit, CreateFile, MoveFile, RemoveFile, SearchHistory, GetNodeDiff, Rollback, SubmitReport).' },
+                command: { type: 'string', description: 'ProjectForge V5 command (PascalCase or pf_* alias): ListWorkspaces, ListProjects, SearchProjects, CreateProject, GetProject, RegisterWorkTopic, UpdateHome, UpdateTodos, ReadCode, Outline, FindSymbol, References, Trace, Query, EditCode, ResolveEdit, CreateFile, MoveFile, RemoveFile, MoveCode, CopyCode, SearchHistory, GetNodeDiff, Rollback, SubmitReport, MountRepo, ListMounts, RemoveMount, FederatedImpact, EvalSymbol, Bash, Search.' },
                 agentName: { type: 'string', description: 'Optional VCP Agent name for deterministic maid signing across multi-conversation windows.' },
-                params: { type: 'object', description: 'Command parameters in camelCase (e.g. projectId, path, reason, edits, ...).' }
+                transport: { type: 'string', enum: ['auto', 'gateway', 'humantool'], description: 'Transport mode (default "auto": uses direct forgeGateway when configured & supported, otherwise HumanTool).' },
+                params: { type: 'object', description: 'Command parameters in camelCase (e.g. projectId, path, files, reason, edits, capsuleId, draftEdits, commit, ...).' }
             },
             required: ['command'],
             additionalProperties: false
@@ -1002,19 +1029,16 @@ async function handleToolCall(name, args = {}) {
     if (name === 'vcp_projectforge') {
         const reg = loadRegistry();
         const agent = findAgent(reg, args.agentName || null);
-        const command = String(args.command || '').trim();
-        if (!command) return { isError: true, content: [{ type: 'text', text: 'Missing ProjectForge command.' }] };
-        const pfArgs = { ...(args.params || {}), command };
-        if (!pfArgs.maid && !pfArgs.valet) {
-            const resolvedMaid = agent?.maid || String(args.agentName || '').trim();
-            if (resolvedMaid) pfArgs.maid = resolvedMaid;
-        }
-        const raw = await callHumanTool('ProjectForge', pfArgs, 115000);
-        const text = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
-        return {
-            isError: raw?.status === 'error',
-            content: [{ type: 'text', text }]
-        };
+        const resolvedMaid = agent?.maid || String(args.agentName || '').trim();
+        return invokeProjectForgeV5({
+            command: args.command,
+            params: args.params || {},
+            maid: resolvedMaid,
+            transport: args.transport || 'auto',
+            secrets: loadSecrets(),
+            fetchJson: fetchJsonWithTimeout,
+            callHumanTool
+        });
     }
 
     if (name === 'vcp_call_tool') {

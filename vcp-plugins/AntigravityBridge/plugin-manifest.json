@@ -3,7 +3,7 @@
   "name": "AntigravityBridge",
   "version": "1.1.0",
   "displayName": "反重力桥接插件",
-  "description": "进程内安全读写 OneRing 短期跨端消息流水与 OneRingMemo 摘要，并提供原生 RAGDiaryPlugin 记忆召回桥接（完整对齐 Agent.txt 中的 ::Time/::Group/::RiverMemo/::Rerank+/::Truncate、EPA 动态 K、TDB 冷库与元思考 V3），零跨进程 SQLite 锁竞争，零改动 VCP 核心源码。",
+  "description": "进程内桥接 Google Antigravity 与 VCPToolBox 原生底座：安全读写 OneRing 短期跨端流水与 OneRingMemo 摘要，并提供原生 RAGDiaryPlugin 记忆召回桥接（完整对齐 Agent.txt 中的 ::Time/::Group/::RiverMemo/::Rerank+/::Truncate、EPA 动态 K、TDB 冷库与元思考 V3），零跨进程 SQLite 锁竞争，零改动 VCP 核心源码。",
   "author": "VCP Agent Studio",
   "pluginType": "hybridservice",
   "entryPoint": {
@@ -13,6 +13,13 @@
   "communication": {
     "protocol": "direct",
     "timeout": 20000
+  },
+  "configSchema": {
+    "ONERING_ANTIGRAVITY_IDENTITY": {
+      "type": "boolean",
+      "description": "启用带稳定会话与轮次ID的反重力摘要幂等写入；默认关闭，未携带syncTurnId的旧客户端保持原行为。",
+      "default": false
+    }
   },
   "capabilities": {
     "invocationCommands": [
@@ -32,7 +39,9 @@
           { "name": "userText", "type": "string", "required": false, "description": "用户诉求精炼摘要" },
           { "name": "assistantText", "type": "string", "required": false, "description": "Agent 结论/操作精炼摘要" },
           { "name": "senderName", "type": "string", "required": false, "description": "用户称呼，默认读取 ONERING_USER_NAME 或 VarUser" },
-          { "name": "frontendSource", "type": "string", "required": false, "description": "来源客户端标识，默认 Antigravity" }
+          { "name": "frontendSource", "type": "string", "required": false, "description": "来源客户端标识，默认 Antigravity" },
+          { "name": "conversationId", "type": "string", "required": false, "description": "反重力原始会话唯一编号，使用syncTurnId时必填" },
+          { "name": "syncTurnId", "type": "string", "required": false, "description": "同一逻辑交互的稳定轮次编号，网络重投必须保持不变；不要使用每次调用随机生成的编号" }
         ]
       },
       {

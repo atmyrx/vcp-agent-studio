@@ -1,10 +1,12 @@
 'use strict';
 
 /**
- * AntigravityBridge — In-process direct hybridservice plugin for safe OneRing read/record
- * and VCP-native RAGDiaryPlugin memory recall bridging.
- * Runs inside vcp-main and reuses OneRingDB / RAGDiaryPlugin singletons in-process
- * to eliminate cross-process SQLite lock contention and avoid modifying VCP core files.
+ * AntigravityBridge — In-process direct hybridservice plugin bridging Google Antigravity
+ * with VCPToolBox native internals:
+ *   1. Safe OneRing short-term cross-client read/record/list (reuses OneRingDB singleton).
+ *   2. VCP-native RAGDiaryPlugin memory recall (reuses RAGDiaryPlugin singleton, 100% aligned
+ *      with VChat Agent.txt modifiers, EPA dynamic K, TDB cold KB, and MetaThinking V3).
+ * Runs inside vcp-main with zero cross-process SQLite lock contention and zero edits to VCP core.
  */
 
 const path = require('node:path');
@@ -42,7 +44,7 @@ function resolveDefaultSender() {
         process.env.ONERING_USER_NAME ||
         runtimeConfig.VarUser ||
         process.env.VarUser ||
-        'User'
+        '翔'
     ).trim();
 }
 
@@ -68,9 +70,13 @@ async function handleRead(args) {
     let messages = [];
     if (fs.existsSync(dbPath)) {
         const conn = oneRingDb.getDb(agentName, projectBasePath);
+        // Preserve the legacy response schema and stable incremental IDs.
+        // The shared SQL source filters retired versions before LIMIT.
+        const source = typeof oneRingDb.activeMessageSource === 'function'
+            ? oneRingDb.activeMessageSource(conn) : 'messages';
         const rows = conn.prepare(
             `SELECT id, role, senderName, frontendSource, content, timestamp
-             FROM messages
+             FROM ${source}
              WHERE agentName = ?
              ORDER BY timestamp DESC, id DESC
              LIMIT ?`
@@ -111,6 +117,32 @@ async function handleRecord(args) {
     const effectiveMax = Number.isSafeInteger(maxRecords) && maxRecords > 0 ? maxRecords : 100;
 
     const now = new Date();
+    if (Object.prototype.hasOwnProperty.call(args, 'syncTurnId')) {
+        const enabled = String(
+            runtimeConfig.ONERING_ANTIGRAVITY_IDENTITY
+            ?? process.env.ONERING_ANTIGRAVITY_IDENTITY
+            ?? 'false'
+        ).toLowerCase() === 'true';
+        // Never silently downgrade an explicitly idempotent write to a
+        // legacy insert. Older callers omit syncTurnId and remain unchanged.
+        if (!enabled) {
+            return {
+                status: 'error',
+                error: 'Antigravity identity recording is disabled.'
+            };
+        }
+        const { recordTurn } = require('./AntigravityTurnIdentity.js');
+        const result = recordTurn({
+            db: oneRingDb, projectBasePath, agentName, frontendSource,
+            conversationId: args.conversationId,
+            syncTurnId: args.syncTurnId,
+            userText, assistantText, senderName,
+            maxRecords: effectiveMax,
+            timestamp: formatLocalTimestamp(now)
+        });
+        return { status: 'success', result: JSON.stringify(result) };
+    }
+
     const inserted = [];
 
     if (userText) {
@@ -210,13 +242,13 @@ function extractAgentMemoryLines(rawText, options = {}) {
         const line = rawLine.trim();
         if (!line) continue;
         if (/^[—\-=]+.*[—\-=]+$/.test(line)) continue;
-        if (/\[\[OneRing/i.test(line) || /\{\{[^}]+\}\}/.test(line)) continue;
+        if (/\[\[OneRing/i.test(line) || (/\{\{[^}]+\}\}/.test(line) && !/\{\{[^}]*日记本[^}]*\}\}/.test(line))) continue;
 
         const isMetaV3 = /\[\[VCP元思考V3/i.test(line);
         const isMetaV2 = !isMetaV3 && /\[\[VCP元思考/i.test(line);
         const isTimeline = /\[\[VCPTimeLine/i.test(line);
         const isTdb = /《《[^》]*知识库[^》]*》》|\[\[[^\]]*知识库[^\]]*\]\]/.test(line);
-        const isDiaryOrLicense = /\[\[[^\]]*日记本[^\]]*\]\]|《《[^》]*日记本[^》]*》》|<<[^>]+>>|\[\[AIMemo\s*=\s*True\]\]/i.test(line);
+        const isDiaryOrLicense = /\[\[[^\]]*日记本[^\]]*\]\]|《《[^》]*日记本[^》]*》》|\{\{[^}]*日记本[^}]*\}\}|<<[^>]+>>|\[\[AIMemo\s*=\s*True\]\]/i.test(line);
 
         if (isMetaV3) {
             if (includeMetaV3) { kept.push(line); placeholderCount++; }
@@ -246,13 +278,22 @@ function extractAgentMemoryLines(rawText, options = {}) {
 function cleanExpandedMemoryText(text) {
     return String(text || '')
         .replace(/<!--\s*VCP_RAG_BLOCK_[\s\S]*?-->/g, '')
-        .replace(/<!--[\s\S]*?-->/g, '')
         .replace(/\r\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
 }
 
-async function handleRecall(args) {
+function parseBool(val, defaultVal) {
+    if (typeof val === 'boolean') return val;
+    if (typeof val === 'string') {
+        const s = val.trim().toLowerCase();
+        if (s === 'true' || s === '1') return true;
+        if (s === 'false' || s === '0') return false;
+    }
+    return defaultVal;
+}
+
+async function handleRecall(args, signal = null) {
     const startedAt = Date.now();
     const agentName = sanitizeAgentName(args.agentName || args.agent || args.maid);
     if (!agentName) {
@@ -273,10 +314,10 @@ async function handleRecall(args) {
         return { status: 'error', error: `Agent config file not found: Agent/${agentName}.txt` };
     }
 
-    const includeMetaV3 = args.includeMetaV3 !== false;
-    const includeTdb = args.includeTdb !== false;
-    const includeMetaV2 = args.includeMetaV2 === true;
-    const includeTimeline = args.includeTimeline === true;
+    const includeMetaV3 = parseBool(args.includeMetaV3, true);
+    const includeTdb = parseBool(args.includeTdb, true);
+    const includeMetaV2 = parseBool(args.includeMetaV2, false);
+    const includeTimeline = parseBool(args.includeTimeline, false);
     const parsedMaxChars = Number.parseInt(args.maxChars, 10);
     const maxChars = Number.isSafeInteger(parsedMaxChars)
         ? Math.max(1000, Math.min(16000, parsedMaxChars))
@@ -320,7 +361,10 @@ async function handleRecall(args) {
         ...conv
     ];
 
-    const processed = await ragPlugin.processMessages(syntheticMessages);
+    const processed = await ragPlugin.processMessages(
+        syntheticMessages,
+        signal ? { signal } : undefined
+    );
     const outMessages = Array.isArray(processed) ? processed : syntheticMessages;
 
     let expandedText = '';
@@ -369,7 +413,7 @@ async function handleRecall(args) {
     };
 }
 
-async function processToolCall(args = {}) {
+async function processToolCall(args = {}, directContext = {}) {
     if (!initialized) {
         await initialize({});
     }
@@ -378,7 +422,7 @@ async function processToolCall(args = {}) {
         if (command === 'read') return await handleRead(args);
         if (command === 'record') return await handleRecord(args);
         if (command === 'list') return await handleList();
-        if (command === 'recall') return await handleRecall(args);
+        if (command === 'recall') return await handleRecall(args, directContext?.signal || null);
         return { status: 'error', error: `Unsupported command: ${command || '(empty)'}. Use read, record, list, or recall.` };
     } catch (err) {
         return { status: 'error', error: err?.message || 'AntigravityBridge execution failed.' };

@@ -16,7 +16,7 @@
 | :--- | :--- | :--- |
 | **被动记忆召回 & 主动日记** | **双通道架构**：优先经 `AntigravityBridge.recall`（进程内直调 VCP 原生 `RAGDiaryPlugin.processMessages()`），直接读取 `Agent/<角色>.txt` 原生占位符配置，完整支持 `::Time / ::Group / ::RiverMemo / ::Rerank+ / ::Truncate`、EPA 动态 K、TDB 冷知识库与元思考 V3；未安装/超时或关闭桥接时自动平滑回退 `/v1/memory/search` 标准通道（透传 `k`、联想共现、`coreTags` 与 `metaThinking`）+ `vcp_memory_search` / `vcp_diary_write` | 开启原生桥接后**与 VCPChat 原生 RAG 召回管线 100% 同源对齐**（零改动 VCP 官方核心源码，侧边面板可按角色独立开关 V3 / TDB / 旧版 V2 / 时间线）；与 VCPChat 的唯一差异仅在于反重力作为外部宿主无法每轮动态折叠历史注入（Context Folding）。 |
 | **OneRing 跨端自动同步** | `SessionStart` 开场注入近期流水 + `Stop` 钩子每轮精炼回写（自动折叠代码块并防双写）+ 面板速览 | 不像在 VCPChat 里直接看完整聊天记录那样事无巨细，而是同步精炼的结论与进度，实现 **VCPChat 与反重力消息互通**。 |
-| **调用 VCP 插件与 V 工程** | `vcp_call_tool` 直连 VCPToolBox HumanTool + `vcp_projectforge` 直连同库 `projectforge.db` | 在反重力里可直接调用已配置的 VCP 插件，并用 ProjectForge 做符号定位、原子改码、留存批次快照，VCPChat 的 V 工程看板实时可见同一份事实源。 |
+| **调用 VCP 插件与 V 工程 V5** | `vcp_call_tool` 直连 VCPToolBox HumanTool + `vcp_projectforge` **双轨对接 V 工程 V5**（可选直连 VCPChat `forgeGateway`，未配置/不可用或 `UpdateHome` 等命令自动回退 `:6007` HumanTool） | 完整支持 V5 的 `Query`（12 原语 + `commit/reason` 直写）、`EditCode`（跨文件 `files` 原子批改 + 草稿胶囊 `capsuleId` 零搬运修补）、`UpdateHome` 工程首页、`References`、联邦多仓 `MountRepo`/`FederatedImpact`、`EvalSymbol`/`Bash` 与可选 `Search`，并对齐 V5 失败态与不确定写入保护。 |
 
 ### 二、针对 Antigravity 补充的自研辅助工具
 
@@ -38,7 +38,7 @@ Antigravity IDE (多窗口并发)
   └── Stdio MCP Server (server/index.js · Node.js 原生模块，零外部依赖)
           │
           ▼ HTTP / Bearer Token (仅允许 loopback 或 HTTPS)
-VCPToolBox (6005 Memory API / 6007 HumanTool) ◄──► VCPChat (共享 RiverMemo / OneRing / ProjectForge DB)
+VCPToolBox (6005 Memory API / 6007 HumanTool) ◄──► VCPChat (共享 DB · 可选 forgeGateway 直连)
 ```
 
 ---
@@ -80,10 +80,12 @@ cp -r vcp-plugins/AntigravityBridge /path/to/VCPToolBox/Plugin/AntigravityBridge
   "memoryToken": "YOUR_VCP_MEMORY_READ_TOKEN",
   "humanToolToken": "YOUR_VCP_HUMANTOOL_BEARER_TOKEN",
   "vcpToolBoxRoot": "/path/to/VCPToolBox",
-  "vcpChatRoot": "/path/to/VCPChat"
+  "vcpChatRoot": "/path/to/VCPChat",
+  "forgeGatewayUrl": "",
+  "forgeGatewayToken": ""
 }
 ```
-> 也可以通过环境变量 `VCP_STUDIO_SECRETS` 指定自定义的配置文件路径。切勿将真实的 `vcp-studio-secrets.json` 提交到任何代码仓库。
+> `forgeGatewayUrl` 与 `forgeGatewayToken`（至少 32 字符，需与 VCPChat `ProjectForge` 插件 `config.env` 中的 `PROJECTFORGE_MCP_TOKEN` 一致）为**可选项**：填写后 `vcp_projectforge` 会直连 VCPChat 本机网关（少一跳并解锁 `Search` / `pf_search`）；留空则自动走 `:6007` HumanTool，开箱即用。也可以通过环境变量 `VCP_STUDIO_SECRETS` 指定自定义的配置文件路径。切勿将真实的 `vcp-studio-secrets.json` 提交到任何代码仓库。
 
 ### 开始使用
 1. 在 Antigravity 的 **Customizations** 页面确认 `VCP Agent Studio` 已启用；
@@ -102,6 +104,7 @@ vcp-agent-studio/
 ├── rules/AGENTS.md                     # 角色切换、防串台、日记与调用实录协作规范
 ├── server/                             # 纯 Node.js 零依赖 MCP Server 与 Hooks
 │   ├── index.js
+│   ├── projectforge-v5.js              # ProjectForge V5 双轨适配器（forgeGateway + HumanTool 回退）
 │   ├── session-start-hook.js
 │   ├── pre-invocation-hook.js
 │   ├── stop-hook.js

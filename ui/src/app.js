@@ -228,14 +228,17 @@ function renderHealth() {
         ).join('');
         return;
     }
+    const pfLabel = h.projectForge
+        ? (h.projectForgeMode === 'gateway' ? '直连网关在线' : 'HumanTool 在线')
+        : '未连通';
     const items = [
-        ['日记', h.memoryApi],
-        ['插件', h.humanTool],
-        ['V工程', h.projectForge],
-        ['桥接', h.antigravityBridge]
+        ['日记', h.memoryApi, h.memoryApi ? '在线' : '未连通'],
+        ['插件', h.humanTool, h.humanTool ? '在线' : '未连通'],
+        ['V工程', h.projectForge, pfLabel],
+        ['桥接', h.antigravityBridge, h.antigravityBridge ? '在线' : '未连通']
     ];
-    el.innerHTML = items.map(([label, ok]) =>
-        `<span class="health-pill" title="${label}: ${ok ? '在线' : '未连通'}"><span class="dot ${ok ? 'ok' : 'err'}"></span>${label}</span>`
+    el.innerHTML = items.map(([label, ok, statusText]) =>
+        `<span class="health-pill" title="${label}: ${statusText}"><span class="dot ${ok ? 'ok' : 'err'}"></span>${label}</span>`
     ).join('');
 }
 
