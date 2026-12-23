@@ -260,6 +260,9 @@ function filterAndNormalizeRecords(records, opts = {}) {
             continue;
         }
         const item = normalizeToolCallRecord(raw, { includeDetail: false, nowDate });
+        if (!includeOneRing && item.toolName === 'ProjectForge' && item.caller === 'health-probe') {
+            continue;
+        }
         if (scope === 'antigravity' && item.sourceNode !== 'human/tool') {
             continue;
         }

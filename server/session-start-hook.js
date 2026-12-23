@@ -212,6 +212,7 @@ async function main() {
         `工具路由（多窗口防串台：调用下列工具时务必显式带上 agentName="${agent.name}"）：`,
         `- 长期记忆：每轮已启用被动召回（${agent.passiveRecallEnabled === false ? '当前关闭' : `开, k=${agent.passiveRecallK || agent.defaultK || 5}`}）；深挖/幽灵锚点主动调 vcp_memory_search(agentName="${agent.name}", ...)（默认日记本：${(agent.diaries || []).join('、') || '未配置'}）`,
         `- 写/改日记（首选一等工具）：vcp_diary_write(agentName="${agent.name}", ...)（自动日记：${agent.autoDiaryEnabled === false ? '当前关闭，禁止主动写入' : '开'}；默认目录「${agent.maid || agent.name}」）`,
+        `- 灵魂状态与心境维护（首选一等工具）：vcp_agentsoul(agentName="${agent.name}", command="affect|thread|remember|pill|experience|interest|...", ...)`,
         `- V工程同库施工：vcp_projectforge(agentName="${agent.name}", ...)（固定署名 maid="${agent.maid || agent.name}"）`,
         `- 短期跨端流水：常规回合结束后自动同步 OneRing（${agent.oneRingEnabled === false || agent.autoOneRingSync === false ? '自动同步已关' : '自动同步开'}）；读取调 vcp_onering_read(agentName="${agent.name}")`,
         `- 话题台账管理：vcp_topics(agentName="${agent.name}", ...)`,

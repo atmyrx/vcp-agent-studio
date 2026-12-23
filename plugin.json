@@ -1,5 +1,5 @@
 {
   "name": "vcp-agent-studio",
-  "version": "1.6.0",
-  "description": "VCP 多 Agent 一体化反重力插件：右侧角色切换与 5 色话题台账、RiverMemo 长期日记读写与被动召回、OneRing 跨端短期流水双向同步、V工程 V5 (ProjectForge V5) 同库施工与可选 forgeGateway 直连，以及实时「工具调用实况」与文末「调用实录」双轨可观测面板。"
+  "version": "1.7.0",
+  "description": "VCP 多 Agent 一体化反重力插件：右侧角色切换与 5 色话题台账、AgentSoul 8.0 实时读写与内联全息星盘、RiverMemo 长期日记读写与被动召回、OneRing 跨端短期流水双向同步、V工程 V5 (ProjectForge V5) 同库施工与可选 forgeGateway 直连，以及实时「工具调用实况」与文末「调用实录」双轨可观测面板。"
 }

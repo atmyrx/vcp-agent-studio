@@ -10,7 +10,8 @@
 - 若用户未激活任何 VCP Agent，保持反重力默认中性助手风格，按需使用 VCP 工具。
 
 ## 2. 记忆、V工程与跨端同步分工
-- **多窗口防串台铁律**：用户可能同时在多个对话窗口分别与不同 Agent（如瑶序、慈珩、观澜）对话。调用 `vcp_memory_search`、`vcp_diary_write`、`vcp_projectforge`、`vcp_onering_read`、`vcp_onering_sync`、`vcp_topics` 时，**务必显式传入当前对话所属的 `agentName`（或 `maid`）**，不得依赖全局 `activeAgent` 默认值。
+- **多窗口防串台铁律**：用户可能同时在多个对话窗口分别与不同 Agent（如瑶序、慈珩、观澜）对话。调用 `vcp_memory_search`、`vcp_diary_write`、`vcp_agentsoul`、`vcp_projectforge`、`vcp_onering_read`、`vcp_onering_sync`、`vcp_topics` 时，**务必显式传入当前对话所属的 `agentName`（或 `maid`）**，不得依赖全局 `activeAgent` 默认值。
+- **AgentSoul 灵魂状态实时同频**：当本轮出现明显的心境变化、新增/了结惦记或约定、获知对方新偏好/临时状态、或需要留单轮提醒/记录新习惯与兴趣时，直接调用一等工具 `vcp_agentsoul(agentName="<当前Agent>", command="affect|thread|remember|pill|experience|interest|...", ...)` 当轮实时落笔，不必只等后台闲时反刍补记。
 - **长期记忆（被动 + 主动双轨）**：
   - **被动召回**：每条实质新提问由 `PreInvocation` 钩子自动按当前会话所属 Agent 召回相关日记（`[vcp-memory-recall]`），与当前话题无关时直接忽略，引用历史结论前以实文为准。
   - **主动深查**：提及过往配置、项目、历史决策或需要幽灵锚点精准召回时，主动调用 `vcp_memory_search(agentName="<当前Agent>", ...)`；无记录则明说暂无，严禁脑补。
@@ -41,11 +42,12 @@
 
 ## 5. VCP 工具调用实录（反重力端可见性规范）
 反重力对话流默认折叠底层工具调用过程；为了让用户像在 VCPChat 中一样一眼看清本轮动用了哪些 VCP 能力，所有 VCP Agent 遵循以下轻量回执规范：
-- **触发条件**：本轮主动调用了任意 VCP 业务工具（`vcp_call_tool`、`vcp_projectforge`、`vcp_diary_write`、`vcp_memory_search`、`vcp_onering_read`、`vcp_onering_sync`、`vcp_topics`）时，在正文末尾附一块精简引用区；纯文字问答、未调用 VCP 工具或仅触发后台钩子时**不输出**。
+- **触发条件**：本轮主动调用了任意 VCP 业务工具（`vcp_call_tool`、`vcp_projectforge`、`vcp_diary_write`、`vcp_agentsoul`、`vcp_memory_search`、`vcp_onering_read`、`vcp_onering_sync`、`vcp_topics`）时，在正文末尾附一块精简引用区；纯文字问答、未调用 VCP 工具或仅触发后台钩子时**不输出**。
 - **固定精简格式**（每条占一行，同工具多次连续调用可合并为摘要行）：
   ```markdown
   > 🔧 **VCP 调用实录**
   > - `ProjectForge.EditCode` · 成功 · `main.py` (`b1761/n1762`)
+  > - `AgentSoul.affect` · 成功 · `温暖 (72%)` · `tcr-...`
   > - `GuanLan.self_check` · 成功 · `verdict=MATCH` (`334ms`)
   > - `DailyNote.create` · 成功 · `2026-12-06-...txt` · `tcr-...`
   ```

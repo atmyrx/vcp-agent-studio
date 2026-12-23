@@ -36,7 +36,7 @@ const {
     invokeProjectForgeV5
 } = require('./projectforge-v5');
 
-const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.6.0' };
+const SERVER_INFO = { name: 'vcp-agent-studio', version: '1.7.0' };
 const PROTOCOL_VERSION = '2024-11-05';
 const APP_URI = 'ui://vcp-agent-studio/app.html';
 
@@ -248,9 +248,171 @@ async function callMemorySearch(body, timeoutMs = 15000) {
     return res.data;
 }
 
+const DEFAULT_AGENTSOUL_V8_DIR = '';
+
+function resolveAgentSoulRoot(secrets = {}) {
+    const candidates = [
+        process.env.VCP_AGENTSOUL_V8_DIR,
+        secrets.vcpToolBoxRoot ? path.join(secrets.vcpToolBoxRoot, 'Plugin', 'AgentSoulV8') : '',
+        secrets.vcpToolBoxRoot ? path.join(secrets.vcpToolBoxRoot, 'Plugin', 'AgentSoul') : '',
+        DEFAULT_AGENTSOUL_V8_DIR
+    ].filter(Boolean);
+    for (const dir of candidates) {
+        if (fs.existsSync(path.join(dir, 'store', 'db.js')) && fs.existsSync(path.join(dir, 'data', 'agentsoul.sqlite'))) {
+            return dir;
+        }
+    }
+    return '';
+}
+
+function readAgentSoulConfigMap(envPath) {
+    const out = {};
+    try {
+        if (!fs.existsSync(envPath)) return out;
+        for (const rawLine of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (!line || line.startsWith('#')) continue;
+            const idx = line.indexOf('=');
+            if (idx === -1) continue;
+            out[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+        }
+    } catch {
+        // ignore unreadable config.env
+    }
+    return out;
+}
+
+function computeQuadrantLabel(valence, arousal, hasStars) {
+    if (!hasStars) return '心境平和';
+    const v = Number((Number(valence) || 0).toFixed(2));
+    const a = Number((Number(arousal) || 0.3).toFixed(2));
+    if (v >= 0) return a >= 0.45 ? '欢喜 · 激荡' : '温润 · 安宁';
+    return a >= 0.45 ? '紧绷 · 焦灼' : '低回 · 牵挂';
+}
+
+function readLocalAgentSoulStatus(agentName, secrets = {}) {
+    const soulRoot = resolveAgentSoulRoot(secrets);
+    if (!soulRoot) return null;
+    const dbPath = path.join(soulRoot, 'data', 'agentsoul.sqlite');
+    const managerUrl = `${secrets.vcpUrl || 'http://127.0.0.1:6005'}/AdminPanel/agent-soul-manager?agent=${encodeURIComponent(agentName)}&tab=mood`;
+    const cfgMap = readAgentSoulConfigMap(path.join(soulRoot, 'config.env'));
+    const enabledList = String(cfgMap.AGENTSOUL_ENABLED_AGENTS || '').split(',').map(s => s.trim()).filter(Boolean);
+    const enabled = enabledList.length === 0 || enabledList.includes(agentName);
+
+    let store = null;
+    try {
+        const { openSoulDb } = require(path.join(soulRoot, 'store', 'db.js'));
+        const coreAffect = require(path.join(soulRoot, 'core', 'affect.js'));
+        const now = Date.now();
+        store = openSoulDb(dbPath, { clock: () => now });
+        const meta = store.getMeta(agentName);
+        const allAffects = store.listAffects(agentName, { includeResolved: true });
+        const proj = coreAffect.projectAffects(allAffects, now);
+        const astrolabe = coreAffect.buildAstrolabeNodes(allAffects, now, 6);
+        const baseMultimodal = coreAffect.getMultimodalMoodSnapshot(allAffects, now);
+        const multimodal = {
+            ...baseMultimodal,
+            quadrantLabel: computeQuadrantLabel(baseMultimodal.valence, baseMultimodal.arousal, astrolabe.length > 0)
+        };
+        const openThreads = store.listThreads(agentName, { statuses: ['open'], now });
+        const pendingPills = store.listPendingPills(agentName);
+        const milestones = store.getUpcomingMilestones(agentName, now);
+        const factsCount = store.listFacts(agentName, { now }).length;
+        const experiencesCount = store.listExperiences(agentName, { statuses: ['active', 'trial'] }).length;
+        const interests = store.listInterests(agentName, { statuses: ['active'] });
+
+        return {
+            available: true,
+            source: 'local',
+            enabled,
+            paused: meta?.paused === 1,
+            agentName,
+            turnCount: meta?.turn_count || 0,
+            lastUserAt: meta?.last_user_at ? new Date(meta.last_user_at).toISOString() : null,
+            multimodal,
+            affects: {
+                active: (proj.active || []).slice(0, 8),
+                echo: (proj.echo || []).slice(0, 4),
+                astrolabe
+            },
+            threads: openThreads.slice(0, 5),
+            openThreadsCount: openThreads.length,
+            pills: pendingPills.slice(0, 3),
+            pendingPillsCount: pendingPills.length,
+            milestones: milestones.slice(0, 3),
+            factsCount,
+            experiencesCount,
+            interestsCount: interests.length,
+            managerUrl,
+            fetchedAt: new Date(now).toISOString()
+        };
+    } catch {
+        return null;
+    } finally {
+        try { store?.close?.(); } catch { /* ignore */ }
+    }
+}
+
+async function fetchAgentSoulStatus(agentName, secrets = {}) {
+    const local = readLocalAgentSoulStatus(agentName, secrets);
+    if (local) return local;
+
+    const token = secrets.memoryToken || secrets.humanToolToken;
+    const baseUrl = String(secrets.vcpUrl || 'http://127.0.0.1:6005').replace(/\/+$/, '');
+    const managerUrl = `${baseUrl}/AdminPanel/agent-soul-manager?agent=${encodeURIComponent(agentName)}&tab=mood`;
+    if (!token) {
+        return { available: false, agentName, managerUrl, error: '未发现本地 AgentSoul 数据库且未配置访问令牌。' };
+    }
+    const res = await fetchJsonWithTimeout(
+        `${baseUrl}/v1/agentsoul/status?agent=${encodeURIComponent(agentName)}`,
+        { method: 'GET', headers: { Authorization: `Bearer ${token}` } },
+        5000
+    );
+    if (!res.ok || !res.data || res.data.status !== 'success') {
+        return { available: false, agentName, managerUrl, error: `AgentSoul 状态接口不可用（HTTP ${res.status}）。` };
+    }
+    const focus = res.data.focus;
+    const summary = Array.isArray(res.data.agents) ? res.data.agents.find(a => a.name === agentName) : null;
+    if (!focus) {
+        return { available: true, source: 'http', enabled: Boolean(summary), paused: Boolean(summary?.paused), agentName, turnCount: 0, multimodal: null, affects: { active: [], echo: [], astrolabe: [] }, threads: [], openThreadsCount: 0, pills: [], pendingPillsCount: 0, milestones: [], factsCount: 0, experiencesCount: 0, interestsCount: 0, managerUrl, fetchedAt: res.data.timestamp || new Date().toISOString() };
+    }
+    const rawMm = focus.multimodal || summary?.multimodal || null;
+    const astroList = Array.isArray(focus.affects?.astrolabe) ? focus.affects.astrolabe : [];
+    const multimodal = rawMm ? {
+        ...rawMm,
+        quadrantLabel: rawMm.quadrantLabel || computeQuadrantLabel(rawMm.valence, rawMm.arousal, astroList.length > 0)
+    } : null;
+    return {
+        available: true,
+        source: 'http',
+        enabled: true,
+        paused: Boolean(focus.paused),
+        agentName: focus.agentId || agentName,
+        turnCount: focus.turnCount || 0,
+        lastUserAt: focus.lastUserAt || null,
+        multimodal,
+        affects: {
+            active: (focus.affects?.active || []).slice(0, 8),
+            echo: (focus.affects?.echo || []).slice(0, 4),
+            astrolabe: astroList
+        },
+        threads: (focus.threads || []).slice(0, 5),
+        openThreadsCount: focus.openThreadsCount ?? (focus.threads?.length || 0),
+        pills: (focus.pills || []).slice(0, 3),
+        pendingPillsCount: focus.pendingPillsCount ?? (focus.pills?.length || 0),
+        milestones: (focus.milestones || []).slice(0, 3),
+        factsCount: summary?.factsCount ?? 0,
+        experiencesCount: focus.experiencesCount ?? 0,
+        interestsCount: focus.interestsCount ?? 0,
+        managerUrl,
+        fetchedAt: res.data.timestamp || new Date().toISOString()
+    };
+}
+
 async function probeHealth() {
     const secrets = loadSecrets();
-    const health = { memoryApi: false, humanTool: false, projectForge: false, projectForgeMode: 'offline', antigravityBridge: false };
+    const health = { memoryApi: false, humanTool: false, projectForge: false, projectForgeMode: 'offline', antigravityBridge: false, agentSoul: false };
+    health.agentSoul = Boolean(resolveAgentSoulRoot(secrets));
 
     try {
         const r = await fetchJsonWithTimeout(`${secrets.vcpUrl}/v1/memory/search`, {
@@ -289,7 +451,7 @@ async function probeHealth() {
 
     if (!health.projectForge && health.humanTool) {
         try {
-            const pf = await callHumanTool('ProjectForge', { command: 'ListWorkspaces' }, 5000);
+            const pf = await callHumanTool('ProjectForge', { command: 'ListWorkspaces', maid: 'health-probe' }, 5000);
             if (pf && pf.status !== 'error') {
                 health.projectForge = true;
                 health.projectForgeMode = 'humantool';
@@ -412,6 +574,7 @@ function buildContextBlock(agent, personaText, oneRingData) {
         `工具路由（多窗口防串台：调用下列工具时务必显式带上 agentName="${agent.name}"）：`,
         `- 长期记忆：每轮已启用被动召回（${agent.passiveRecallEnabled === false ? '当前关闭' : `开, k=${agent.passiveRecallK || agent.defaultK || 5}`}）；深挖/幽灵锚点主动调 vcp_memory_search(agentName="${agent.name}", ...)（默认日记本：${(agent.diaries || []).join('、') || '未配置'}）`,
         `- 写/改日记（首选一等工具）：vcp_diary_write(agentName="${agent.name}", ...)（自动日记：${agent.autoDiaryEnabled === false ? '当前关闭，禁止主动写入' : '开'}；默认目录「${agent.maid || agent.name}」）`,
+        `- 灵魂状态与心境维护（首选一等工具）：vcp_agentsoul(agentName="${agent.name}", command="affect|thread|remember|pill|experience|interest|...", ...)`,
         `- V工程同库施工：vcp_projectforge(agentName="${agent.name}", ...)（固定署名 maid="${agent.maid || agent.name}"）`,
         `- 短期跨端流水：常规回合结束后自动同步 OneRing（${agent.oneRingEnabled === false || agent.autoOneRingSync === false ? '自动同步已关' : '自动同步开'}）；读取调 vcp_onering_read(agentName="${agent.name}")`,
         `- 话题台账管理：vcp_topics(agentName="${agent.name}", ...)`,
@@ -545,6 +708,59 @@ const TOOLS = [
         }
     },
     {
+        name: 'vcp_agentsoul',
+        description: 'First-class AgentSoul 8.0 tool for live mood (affect), user facts/preferences (remember), open threads/agreements (thread), single-turn reminders (pill), habits (experience), interests/works (interest), leisure logs, milestones, and inspection. Always pass explicit `agentName` to prevent cross-window mix-ups.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                agentName: { type: 'string', description: 'Owning VCP Agent name (required to prevent cross-window mix-ups).' },
+                command: {
+                    type: 'string',
+                    enum: ['affect', 'remember', 'thread', 'pill', 'experience', 'interest', 'leisure', 'milestone', 'reflect', 'metabolism', 'inspect', 'manage'],
+                    description: 'AgentSoul command.'
+                },
+                action: { type: 'string', description: 'Sub-action (e.g. set|resolve|reappraise|list, open|update|resolve|no_follow_up|deferred|dismiss, add|support|promote|retire, add_work|update_work|read_work|withdraw_work, status|record|continue|cancel_continue, pause|resume|set_heartbeat).' },
+                id: { type: 'string' },
+                mood: { type: 'string' },
+                reason: { type: 'string' },
+                intensity: { type: 'number' },
+                halfLifeHours: { type: 'number' },
+                valence: { type: 'number' },
+                arousal: { type: 'number' },
+                threadId: { type: 'string' },
+                category: { type: 'string' },
+                key: { type: 'string' },
+                value: { type: 'string' },
+                scope: { type: 'string' },
+                temporaryHours: { type: 'number' },
+                userConfirmed: { type: 'boolean' },
+                title: { type: 'string' },
+                summary: { type: 'string' },
+                kind: { type: 'string' },
+                followUpAfterHours: { type: 'number' },
+                text: { type: 'string' },
+                source: { type: 'string' },
+                scene: { type: 'string' },
+                trigger: { type: 'string' },
+                guidance: { type: 'string' },
+                note: { type: 'string' },
+                stage: { type: 'string' },
+                originKind: { type: 'string' },
+                fileName: { type: 'string' },
+                contentText: { type: 'string' },
+                mode: { type: 'string' },
+                topic: { type: 'string' },
+                afterHours: { type: 'number' },
+                date: { type: 'string' },
+                recurring: { type: 'boolean' },
+                leadDays: { type: 'integer' },
+                params: { type: 'object', description: 'Optional extra parameters forwarded directly to AgentSoul.' }
+            },
+            required: ['agentName', 'command'],
+            additionalProperties: false
+        }
+    },
+    {
         name: 'vcp_onering_read',
         description: 'Read short-term cross-client OneRingMemo summary and recent conversation messages (from VCPChat/WeCom/Antigravity) for the active or specified VCP Agent.',
         inputSchema: {
@@ -588,11 +804,11 @@ const TOOLS = [
     },
     {
         name: 'vcp_call_tool',
-        description: 'Call any enabled VCPToolBox plugin via HumanTool (e.g. DailyNote to create/update diaries, TopicSponsor to message VCPChat agents/groups, or custom plugins like LightMemo/FileOperator).',
+        description: 'Call any enabled VCPToolBox plugin via HumanTool (e.g. DailyNote to create/update diaries, TopicSponsor to message VCPChat agents/groups, or custom plugins like GuanLan/DocxGenerator).',
         inputSchema: {
             type: 'object',
             properties: {
-                toolName: { type: 'string', description: 'VCP plugin name (e.g. DailyNote, TopicSponsor, LightMemo).' },
+                toolName: { type: 'string', description: 'VCP plugin name (e.g. DailyNote, TopicSponsor, GuanLan).' },
                 arguments: { type: 'object', description: 'Arguments object passed to the VCP plugin.' }
             },
             required: ['toolName', 'arguments'],
@@ -851,6 +1067,18 @@ const TOOLS = [
             additionalProperties: false
         },
         _meta: { ui: { visibility: ['app'] } }
+    },
+    {
+        name: 'vcp_studio_get_agentsoul',
+        description: 'App-only: fetch live AgentSoul 8.0 mood, astrolabe nodes, threads, pills, milestones, and manager URL for the side pane.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                agentName: { type: 'string' }
+            },
+            additionalProperties: false
+        },
+        _meta: { ui: { visibility: ['app'] } }
     }
 ];
 
@@ -990,6 +1218,26 @@ async function handleToolCall(name, args = {}) {
         const raw = await callHumanTool('DailyNote', dnArgs, 115000);
         const text = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
         return { isError: raw?.status === 'error', content: [{ type: 'text', text }] };
+    }
+
+    if (name === 'vcp_agentsoul') {
+        const reg = loadRegistry();
+        const agent = findAgent(reg, args.agentName);
+        const ownerName = agent ? agent.name : String(args.agentName || '').trim();
+        if (!ownerName) {
+            return { isError: true, content: [{ type: 'text', text: 'Missing agentName for vcp_agentsoul.' }] };
+        }
+        const extra = (args.params && typeof args.params === 'object') ? args.params : {};
+        const payload = { ...extra, ...args, agentName: ownerName, maid: agent?.maid || ownerName };
+        delete payload.params;
+        const raw = await callHumanTool('AgentSoul', payload, 30000);
+        const parsed = unwrapToolPayload(raw);
+        const text = typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2);
+        return {
+            isError: raw?.status === 'error' || parsed?.status === 'error',
+            content: [{ type: 'text', text }],
+            structuredContent: typeof parsed === 'object' && parsed ? parsed : { raw: parsed }
+        };
     }
 
     if (name === 'vcp_onering_read') {
@@ -1656,6 +1904,24 @@ async function handleToolCall(name, args = {}) {
                 }
             };
         }
+    }
+
+    if (name === 'vcp_studio_get_agentsoul') {
+        const reg = loadRegistry();
+        const agent = findAgent(reg, args.agentName);
+        const target = String(args.agentName || agent?.name || '').trim();
+        if (!target) {
+            return {
+                content: [{ type: 'text', text: 'no active agent' }],
+                structuredContent: { available: false, agentName: '', error: '请先选择一位 Agent' }
+            };
+        }
+        const secrets = loadSecrets();
+        const data = await fetchAgentSoulStatus(target, secrets);
+        return {
+            content: [{ type: 'text', text: data.available ? `AgentSoul ready for ${target}` : (data.error || 'AgentSoul unavailable') }],
+            structuredContent: data
+        };
     }
 
     return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${name}` }] };

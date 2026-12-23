@@ -15,6 +15,7 @@
 | 能力 | 反重力端对接方式 | 实际效果 & 与 VCP 原生相比 |
 | :--- | :--- | :--- |
 | **被动记忆召回 & 主动日记** | **双通道架构**：优先经 `AntigravityBridge.recall`（进程内直调 VCP 原生 `RAGDiaryPlugin.processMessages()`），直接读取 `Agent/<角色>.txt` 原生占位符配置，完整支持 `::Time / ::Group / ::RiverMemo / ::Rerank+ / ::Truncate`、EPA 动态 K、TDB 冷知识库与元思考 V3；未安装/超时或关闭桥接时自动平滑回退 `/v1/memory/search` 标准通道（透传 `k`、联想共现、`coreTags` 与 `metaThinking`）+ `vcp_memory_search` / `vcp_diary_write` | 开启原生桥接后**与 VCPChat 原生 RAG 召回管线 100% 同源对齐**（零改动 VCP 官方核心源码，侧边面板可按角色独立开关 V3 / TDB / 旧版 V2 / 时间线）；与 VCPChat 的唯一差异仅在于反重力作为外部宿主无法每轮动态折叠历史注入（Context Folding）。 |
+| **AgentSoul 8.0 灵魂状态与全息星盘** | `PreInvocation` 双端同步注入心境 / 惦记 / 用户画像 + `vcp_agentsoul` 一等实时落笔工具（`affect` / `thread` / `remember` / `pill` / `experience` / `interest` 等）+ 侧边栏内联全息星盘可视化 | 自动从 `vcpToolBoxRoot/Plugin/AgentSoulV8`（或 `Plugin/AgentSoul`、`VCP_AGENTSOUL_V8_DIR`）发现本地库，与 VCPChat 共享同一份灵魂状态；未安装时静默隐藏。 |
 | **OneRing 跨端自动同步** | `SessionStart` 开场注入近期流水 + `Stop` 钩子每轮精炼回写（自动折叠代码块并防双写）+ 面板速览 | 不像在 VCPChat 里直接看完整聊天记录那样事无巨细，而是同步精炼的结论与进度，实现 **VCPChat 与反重力消息互通**。 |
 | **调用 VCP 插件与 V 工程 V5** | `vcp_call_tool` 直连 VCPToolBox HumanTool + `vcp_projectforge` **双轨对接 V 工程 V5**（可选直连 VCPChat `forgeGateway`，未配置/不可用或 `UpdateHome` 等命令自动回退 `:6007` HumanTool） | 完整支持 V5 的 `Query`（12 原语 + `commit/reason` 直写）、`EditCode`（跨文件 `files` 原子批改 + 草稿胶囊 `capsuleId` 零搬运修补）、`UpdateHome` 工程首页、`References`、联邦多仓 `MountRepo`/`FederatedImpact`、`EvalSymbol`/`Bash` 与可选 `Search`，并对齐 V5 失败态与不确定写入保护。 |
 
@@ -33,7 +34,7 @@ Antigravity IDE (多窗口并发)
   ├── 侧边 MCP App 面板 (dist/app.html · 零运行依赖)
   ├── 三段生命周期 Hooks (hooks.json)
   │     ├── SessionStart  ──▶ 自动注入 OneRing 近期流水
-  │     ├── PreInvocation ──▶ 防人格漂移重注（复用 <agent>.md）+ 被动召回 RiverMemo 日记 + OneRing 增量
+  │     ├── PreInvocation ──▶ 防人格漂移重注（复用 <agent>.md）+ AgentSoul 状态 + 被动召回 RiverMemo 日记 + OneRing 增量
   │     └── Stop          ──▶ 精炼回写 OneRing + 更新本地话题摘要（宿主透传凭证时自动补齐左栏前缀）
   └── Stdio MCP Server (server/index.js · Node.js 原生模块，零外部依赖)
           │

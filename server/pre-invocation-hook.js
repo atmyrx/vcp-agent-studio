@@ -47,6 +47,206 @@ const DEFAULT_COOLDOWN_MS = 30000;
 const RECENT_INJECT_WINDOW_TURNS = 5;
 const DEFAULT_PERSONA_REFRESH_INTERVAL = 1;
 const AGENTS_DIR = path.join(PLUGIN_ROOT, 'agents');
+const DEFAULT_AGENTSOUL_V8_DIR = '';
+
+function resolveAgentSoulRoot(secrets = {}) {
+    const candidates = [
+        process.env.VCP_AGENTSOUL_V8_DIR,
+        secrets.vcpToolBoxRoot ? path.join(secrets.vcpToolBoxRoot, 'Plugin', 'AgentSoulV8') : '',
+        secrets.vcpToolBoxRoot ? path.join(secrets.vcpToolBoxRoot, 'Plugin', 'AgentSoul') : '',
+        DEFAULT_AGENTSOUL_V8_DIR
+    ].filter(Boolean);
+    for (const dir of candidates) {
+        if (fs.existsSync(path.join(dir, 'store', 'db.js')) && fs.existsSync(path.join(dir, 'data', 'agentsoul.sqlite'))) {
+            return dir;
+        }
+    }
+    return '';
+}
+
+function readAgentSoulConfig(envPath) {
+    const map = {};
+    try {
+        if (fs.existsSync(envPath)) {
+            for (const raw of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+                const line = raw.trim();
+                if (!line || line.startsWith('#')) continue;
+                const idx = line.indexOf('=');
+                if (idx === -1) continue;
+                map[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+            }
+        }
+    } catch {
+        // Ignore unreadable config.env
+    }
+    const toNum = (val, fb) => {
+        if (val === undefined || val === null || String(val).trim() === '') return fb;
+        const n = Number(val);
+        return Number.isFinite(n) ? n : fb;
+    };
+    const enabledAgents = String(map.AGENTSOUL_ENABLED_AGENTS || '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+    return {
+        enabledAgents,
+        budget: Math.max(100, Math.min(4096, Math.round(toNum(map.AGENTSOUL_CONTEXT_BUDGET, 1100)))),
+        mentionCooldownHours: Math.max(0, toNum(map.AGENTSOUL_MENTION_COOLDOWN_HOURS, 4)),
+        driftInterval: Math.max(0, Math.round(toNum(map.AGENTSOUL_DRIFT_CHECK_TURNS, 20))),
+        reflectNudgeTurns: Math.max(0, Math.round(toNum(map.AGENTSOUL_REFLECT_NUDGE_TURNS, 8)))
+    };
+}
+
+/**
+ * Dual-end sync: read & render live AgentSoulV8 state directly from the shared SQLite file
+ * with full VCPChat parity (stale diary conflict hints, keyword relevance scoring,
+ * thread mention cooldown, drift/nudge accounting, paused notice, and vcp_agentsoul tool hint).
+ * Strictly non-blocking: always returns '' on any missing path/ABI/error and always closes DB handle.
+ */
+function fetchAgentSoulV8Context({ agent, prompt, recalledText = '', secrets = {}, soulRoot = '' }) {
+    if (!agent?.name) return '';
+    const resolvedRoot = soulRoot || resolveAgentSoulRoot(secrets);
+    if (!resolvedRoot) return '';
+    const dbPath = path.join(resolvedRoot, 'data', 'agentsoul.sqlite');
+    if (!fs.existsSync(path.join(resolvedRoot, 'store', 'db.js'))) return '';
+    if (!fs.existsSync(dbPath)) return '';
+
+    const cfg = readAgentSoulConfig(path.join(resolvedRoot, 'config.env'));
+    if (cfg.enabledAgents.length > 0 && !cfg.enabledAgents.includes(agent.name)) return '';
+
+    let store = null;
+    try {
+        const { openSoulDb } = require(path.join(resolvedRoot, 'store', 'db.js'));
+        const { detectScene, renderSoulContext } = require(path.join(resolvedRoot, 'core', 'context.js'));
+        let bridge = null;
+        const bridgePath = path.join(resolvedRoot, 'services', 'memory-bridge.js');
+        if (fs.existsSync(bridgePath)) {
+            try {
+                const { createMemoryBridge } = require(bridgePath);
+                bridge = createMemoryBridge(null);
+            } catch {
+                bridge = null;
+            }
+        }
+
+        const now = Date.now();
+        store = openSoulDb(dbPath, { clock: () => now });
+
+        const meta = store.ensureMeta(agent.name, now);
+        const scene = detectScene(prompt || '');
+        const paused = meta.paused === 1;
+
+        if (paused) {
+            const renderedPaused = renderSoulContext({
+                scene,
+                paused: true,
+                now,
+                budget: cfg.budget,
+                includeToolHint: false
+            });
+            if (!renderedPaused.text) return '';
+            store.logInjection({
+                agentId: agent.name,
+                conversationId: 'antigravity',
+                scene,
+                charCount: Array.from(renderedPaused.text).length,
+                affectCount: 0,
+                threadCount: 0,
+                factCount: 0,
+                pillCount: 0,
+                conflictCount: 0,
+                previewText: renderedPaused.text,
+                now
+            });
+            return `[vcp-agentsoul · ${agent.name} · VCP双端同步]\n${renderedPaused.text}`;
+        }
+
+        const pills = store.listPendingPills(agent.name);
+        const affects = store.listAffects(agent.name, { includeResolved: true });
+        const cooldownMs = cfg.mentionCooldownHours * 3600000;
+        const threads = store.listThreads(agent.name, {
+            statuses: ['open'],
+            now,
+            respectCooldown: cooldownMs > 0,
+            cooldownMs
+        });
+        const milestones = store.getUpcomingMilestones(agent.name, now);
+        const familyPulse = store.listFamilyPulse(agent.name, now, 2);
+        const facts = store.getActiveFactsForScene(agent.name, scene, now);
+        const inactiveFacts = store.listInactiveFacts(agent.name);
+        const closedThreads = store.listThreads(agent.name, {
+            statuses: ['resolved', 'no_follow_up'],
+            now
+        });
+        const staleConflicts = (bridge && recalledText)
+            ? bridge.detectStaleDiaryConflicts(recalledText, inactiveFacts, closedThreads)
+            : [];
+        const experiences = store.listExperiences(agent.name, { statuses: ['active', 'trial'] });
+        const interests = store.listInterests(agent.name, { statuses: ['active'] });
+
+        const needDriftCheck = cfg.driftInterval > 0
+            && (meta.turn_count + 1 - (meta.last_drift_check_turn || 0) >= cfg.driftInterval);
+        const lastWriteOrNudge = Math.max(meta.last_soul_write_turn || 0, meta.last_nudge_turn || 0);
+        const needReflectNudge = cfg.reflectNudgeTurns > 0
+            && (meta.turn_count + 1 - lastWriteOrNudge >= cfg.reflectNudgeTurns);
+
+        const rendered = renderSoulContext({
+            scene,
+            pills,
+            affects,
+            threads,
+            milestones,
+            familyPulse,
+            facts,
+            staleConflicts,
+            experiences,
+            interests,
+            needDriftCheck,
+            needReflectNudge,
+            paused: false,
+            now,
+            budget: cfg.budget,
+            queryText: prompt || '',
+            scoreItems: bridge ? bridge.scoreItemsForTurn : null,
+            includeToolHint: false
+        });
+
+        store.recordUserTurn(agent.name, now, rendered.driftShown ? cfg.driftInterval : 0);
+        if (rendered.nudgeShown) {
+            store.markNudgeShown(agent.name, now);
+        }
+        if (rendered.consumedPillIds.length > 0) {
+            store.consumePills(agent.name, rendered.consumedPillIds, now);
+        }
+        if (rendered.mentionedThreadIds.length > 0) {
+            store.recordThreadMentions(rendered.mentionedThreadIds, now);
+        }
+        store.logInjection({
+            agentId: agent.name,
+            conversationId: 'antigravity',
+            scene,
+            charCount: Array.from(rendered.text).length,
+            affectCount: rendered.affectCount,
+            threadCount: rendered.mentionedThreadIds.length,
+            factCount: rendered.renderedFactCount ?? facts.length,
+            pillCount: rendered.consumedPillIds.length,
+            conflictCount: staleConflicts.length,
+            previewText: rendered.text,
+            now
+        });
+
+        const toolHint = `（状态留痕：若本轮出现明显心境变化、新增/了结惦记事项或获知对方新偏好，可顺手调用 vcp_agentsoul(agentName="${agent.name}", command="affect|thread|remember|pill|experience|interest", ...) 实时记录。）`;
+        return `[vcp-agentsoul · ${agent.name} · VCP双端同步]\n${rendered.text}\n${toolHint}`;
+    } catch {
+        return '';
+    } finally {
+        try {
+            store?.close?.();
+        } catch {
+            // Ignore close errors
+        }
+    }
+}
 
 function buildPersonaRefreshBlock({ agent, defaultUserName, transcriptPath, sessionState }) {
     const compactionHash = detectTranscriptCompaction(transcriptPath);
@@ -560,7 +760,7 @@ async function main() {
         sessionState
     });
 
-    // Run RiverMemo recall and OneRing cross-client delta check concurrently
+    // Run RiverMemo recall, OneRing delta check, and AgentSoulV8 dual-end sync concurrently
     const [memRes, oneRingRes] = await Promise.all([
         fetchMemoryRecall({ agent, prompt, transcriptPath, secrets, sessionState }),
         fetchOneRingDelta({
@@ -570,6 +770,8 @@ async function main() {
             defaultUserName
         })
     ]);
+    const recalledText = [oneRingRes.text, memRes.text].filter(Boolean).join('\n\n');
+    const soulText = fetchAgentSoulV8Context({ agent, prompt, recalledText, secrets });
 
     const recentEntries = Array.isArray(sessionState.recentInjected) ? sessionState.recentInjected : [];
     const nextRecent = memRes.injectedKeys.length
@@ -586,7 +788,7 @@ async function main() {
         lastCompactionHash: personaRes.lastCompactionHash
     });
 
-    const parts = [personaRes.text, oneRingRes.text, memRes.text].filter(Boolean);
+    const parts = [personaRes.text, soulText, oneRingRes.text, memRes.text].filter(Boolean);
     if (!parts.length) return silent();
 
     process.stdout.write(JSON.stringify({

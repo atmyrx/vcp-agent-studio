@@ -56,6 +56,37 @@ let oneRingState = {
     error: null
 };
 
+const ASTROLABE_PALETTE = ['#f59e0b', '#38bdf8', '#fb7185', '#34d399', '#a78bfa', '#f97316'];
+const THREAD_KIND_LABELS = { follow_up: '惦记', agreement: '约定', shared_event: '经历', curiosity: '好奇' };
+const ASTRO_BG_STARS = Array.from({ length: 42 }, (_, i) => ({
+    rx: ((i * 73 + 19) % 100) / 100,
+    ry: ((i * 41 + 31) % 100) / 100,
+    r: 0.6 + (i % 3) * 0.42,
+    a: 0.16 + ((i * 17) % 36) / 100,
+    tw: 0.8 + (i % 5) * 0.35
+}));
+
+let soulState = {
+    collapsed: false,
+    loading: false,
+    loadedFor: '',
+    available: false,
+    data: null,
+    error: null,
+    hours: 0,
+    focusId: null,
+    hoverId: null
+};
+let soulRafId = 0;
+let soulLastTs = 0;
+let soulAnimTime = 0;
+let soulHitNodes = [];
+let soulCanvasEl = null;
+let soulStageEl = null;
+let soulReasonEl = null;
+let soulRowMap = new Map();
+let soulTickBtns = [];
+
 let tcrState = {
     available: true,
     loading: false,
@@ -199,6 +230,7 @@ function switchTab(tab) {
         editingAgentName = state.activeAgent || state.agents[0].name;
         renderEditor();
     }
+    syncSoulAstroLoop();
 }
 
 function updateTabBadges() {
@@ -223,7 +255,7 @@ function renderHealth() {
     const h = state.health;
     const el = $('healthDots');
     if (!h) {
-        el.innerHTML = ['日记', '插件', 'V工程', 'OneRing'].map(label =>
+        el.innerHTML = ['日记', '插件', 'V工程', '桥接', '心境'].map(label =>
             `<span class="health-pill"><span class="dot"></span>${label}</span>`
         ).join('');
         return;
@@ -235,7 +267,8 @@ function renderHealth() {
         ['日记', h.memoryApi, h.memoryApi ? '在线' : '未连通'],
         ['插件', h.humanTool, h.humanTool ? '在线' : '未连通'],
         ['V工程', h.projectForge, pfLabel],
-        ['桥接', h.antigravityBridge, h.antigravityBridge ? '在线' : '未连通']
+        ['桥接', h.antigravityBridge, h.antigravityBridge ? '在线' : '未连通'],
+        ['心境', h.agentSoul, h.agentSoul ? '共享库就绪' : '未发现本地库']
     ];
     el.innerHTML = items.map(([label, ok, statusText]) =>
         `<span class="health-pill" title="${label}: ${statusText}"><span class="dot ${ok ? 'ok' : 'err'}"></span>${label}</span>`
@@ -278,6 +311,7 @@ async function activateAgent(agentName, openNewConversation = false, opts = {}) 
         syncActiveAccent();
         renderAgents();
         void loadTopicsForActive();
+        void loadAgentSoulPreview(true);
         void loadOneRingPreview(true);
         if (tcrScope === 'agent') {
             void loadToolCalls();
@@ -407,6 +441,675 @@ function renderAgents() {
         });
         listEl.appendChild(card);
     }
+}
+
+/* ---------- AgentSoul 8.0 Holographic Astrolabe Card ---------- */
+function soulHexRgba(hex, alpha) {
+    const clean = String(hex || '#f59e0b').replace('#', '');
+    const n = parseInt(clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean, 16);
+    if (!Number.isFinite(n)) return `rgba(245, 158, 11, ${alpha})`;
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+function getSoulAstroItems() {
+    const list = soulState.data?.affects?.astrolabe;
+    return Array.isArray(list) ? list : [];
+}
+
+function soulValAt(item, hrs) {
+    const init = Number(item?.initAtNow ?? item?.intensity) || 0;
+    const hl = Math.max(0.5, Number(item?.halfLifeHours ?? item?.halfLifeH) || 6);
+    return init * Math.pow(0.5, Math.max(0, Number(hrs) || 0) / hl);
+}
+
+function soulColorAt(item, idx = 0) {
+    if (item?.color) return item.color;
+    return ASTROLABE_PALETTE[idx % ASTROLABE_PALETTE.length];
+}
+
+function computeSoulTelemetry(items, hrs) {
+    let sumW = 0, sumV = 0, sumA = 0, inv = 1, activeCount = 0, echoCount = 0;
+    for (const a of items) {
+        const wt = soulValAt(a, hrs);
+        if (wt >= 0.30) activeCount += 1;
+        else if (wt >= 0.10) echoCount += 1;
+        sumW += wt;
+        sumV += (Number(a.valence) || 0) * wt;
+        sumA += (Number(a.arousal) || 0) * wt;
+        inv *= 1 - wt;
+    }
+    return {
+        vAvg: sumW > 0.001 ? sumV / sumW : 0,
+        aAvg: sumW > 0.001 ? sumA / sumW : 0.3,
+        energy: 1 - inv,
+        activeCount,
+        echoCount
+    };
+}
+
+function stopSoulAstroLoop() {
+    if (soulRafId) {
+        cancelAnimationFrame(soulRafId);
+        soulRafId = 0;
+    }
+    soulLastTs = 0;
+}
+
+function resizeSoulCanvas() {
+    if (!soulCanvasEl || !soulStageEl) return;
+    const rect = soulStageEl.getBoundingClientRect();
+    const w = Math.max(200, Math.floor(rect.width));
+    const h = Math.max(180, Math.floor(rect.height));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const tw = Math.floor(w * dpr);
+    const th = Math.floor(h * dpr);
+    if (soulCanvasEl.width !== tw || soulCanvasEl.height !== th) {
+        soulCanvasEl.width = tw;
+        soulCanvasEl.height = th;
+    }
+}
+
+function paintSoulAstrolabe() {
+    if (!soulCanvasEl || !soulStageEl) return;
+    resizeSoulCanvas();
+    const ctx = soulCanvasEl.getContext('2d');
+    if (!ctx) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = soulCanvasEl.width / dpr;
+    const h = soulCanvasEl.height / dpr;
+    if (w < 60 || h < 60) return;
+
+    const items = getSoulAstroItems();
+    const hrs = soulState.hours;
+    const tRot = soulAnimTime;
+    const cx = w * 0.5;
+    const cy = h * 0.52;
+    const maxR = Math.max(72, Math.min(w, h) * 0.44);
+    const rInnerCore = maxR * 0.23;
+    const r70 = maxR * 0.43;
+    const rEcho = maxR * 0.70;
+    const rFade = maxR * 0.90;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(w, h) * 0.76);
+    bg.addColorStop(0, 'rgba(30, 58, 138, 0.30)');
+    bg.addColorStop(0.55, 'rgba(8, 14, 30, 0.90)');
+    bg.addColorStop(1, '#050811');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < ASTRO_BG_STARS.length; i++) {
+        const s = ASTRO_BG_STARS[i];
+        const tw = 0.65 + 0.35 * Math.sin(tRot * s.tw + s.rx * 12);
+        ctx.fillStyle = `rgba(226, 232, 240, ${(s.a * tw).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(s.rx * w, s.ry * h, s.r, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - rFade, cy); ctx.lineTo(cx + rFade, cy);
+    ctx.moveTo(cx, cy - rFade); ctx.lineTo(cx, cy + rFade);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.beginPath(); ctx.arc(cx, cy, r70, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.26)';
+    ctx.beginPath(); ctx.arc(cx, cy, rFade, 0, Math.PI * 2); ctx.stroke();
+
+    ctx.save();
+    ctx.setLineDash([3.5, 4]);
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.45)';
+    ctx.beginPath(); ctx.arc(cx, cy, rEcho, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.36)';
+    ctx.fillText('欢喜', cx + maxR * 0.48, cy - maxR * 0.40);
+    ctx.fillText('温润', cx + maxR * 0.48, cy + maxR * 0.47);
+    ctx.fillText('紧绷', cx - maxR * 0.48, cy - maxR * 0.40);
+    ctx.fillText('低回', cx - maxR * 0.48, cy + maxR * 0.47);
+
+    if (!items.length) {
+        ctx.font = '12px sans-serif';
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.80)';
+        ctx.fillText('此刻心境平和，暂无星点', cx, cy + 4);
+        soulHitNodes = [];
+        return;
+    }
+
+    const focusId = soulState.hoverId || soulState.focusId || items[0].id;
+    const posAt = (a, t) => {
+        const val = soulValAt(a, t);
+        const norm = Math.max(0.02, Math.min(1, val));
+        const r = rInnerCore + (1 - norm) * (rFade - rInnerCore);
+        const ang = (Number(a.angle) || 0) + (1 - norm) * 0.42;
+        return { x: cx + Math.cos(ang) * r, y: cy + Math.sin(ang) * r, r, ang, val };
+    };
+    const nodes = items.map((a, idx) => {
+        const p = posAt(a, hrs);
+        const breathe = p.ang + Math.sin(tRot * 0.32 + idx * 1.4) * 0.012;
+        return {
+            item: a,
+            val: p.val,
+            r: p.r,
+            ang: p.ang,
+            color: soulColorAt(a, idx),
+            x: cx + Math.cos(breathe) * p.r,
+            y: cy + Math.sin(breathe) * p.r
+        };
+    });
+
+    // Future dashed spiral trail for focused node
+    for (const n of nodes) {
+        if (n.item.id !== focusId) continue;
+        const hl = Math.max(0.5, Number(n.item.halfLifeHours ?? n.item.halfLifeH) || 6);
+        const init = Number(n.item.initAtNow ?? n.item.intensity) || 0;
+        const toFade = init > 0.10 ? hl * Math.log2(init / 0.10) : 0;
+        const endT = Math.min(30, Math.max(24, toFade));
+        ctx.save();
+        ctx.setLineDash([2.5, 4]);
+        ctx.strokeStyle = soulHexRgba(n.color, 0.48);
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        for (let s = 0; s <= 18; s++) {
+            const pt = posAt(n.item, hrs + ((endT - hrs) * s) / 18);
+            if (s === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    // Constellation edges
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.20)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    for (let i = 0; i < nodes.length - 1; i++) {
+        if (nodes[i].val < 0.08 || nodes[i + 1].val < 0.08) continue;
+        ctx.moveTo(nodes[i].x, nodes[i].y);
+        ctx.lineTo(nodes[i + 1].x, nodes[i + 1].y);
+    }
+    ctx.stroke();
+
+    const leadColor = [...nodes].sort((a, b) => b.val - a.val)[0]?.color || '#f59e0b';
+    const tel = computeSoulTelemetry(items, hrs);
+    const centroidAt = (t) => {
+        const c = computeSoulTelemetry(items, t);
+        if (c.energy < 0.01) return { x: cx, y: cy, energy: 0 };
+        const dx = c.vAvg * c.energy * rEcho * 0.80;
+        const dy = -(c.aAvg - 0.45) * 1.5 * c.energy * rEcho * 0.80;
+        const d = Math.hypot(dx, dy);
+        const lim = rFade * 0.82;
+        const k = d > lim ? lim / d : 1;
+        return { x: cx + dx * k, y: cy + dy * k, energy: c.energy };
+    };
+    const cNow = centroidAt(hrs);
+    if (cNow.energy >= 0.06) {
+        ctx.save();
+        ctx.setLineDash([2.5, 3.5]);
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.36)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        for (let s = 0; s <= 18; s++) {
+            const pt = centroidAt(hrs + ((24 - hrs) * s) / 18);
+            if (s === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    // Solar-corona core
+    const pulse = 1 + 0.1 * Math.sin(tRot * 2.2);
+    const cg = ctx.createRadialGradient(cx, cy, 1.5, cx, cy, 22 * pulse);
+    cg.addColorStop(0, 'rgba(255,255,255,0.96)');
+    cg.addColorStop(0.28, soulHexRgba(leadColor, 0.82));
+    cg.addColorStop(0.62, soulHexRgba(leadColor, 0.16));
+    cg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath(); ctx.arc(cx, cy, 22 * pulse, 0, Math.PI * 2); ctx.fill();
+
+    for (const ring of [
+        { r: 9.5, speed: 0.9, span: 1.7, color: 'rgba(255,255,255,0.80)' },
+        { r: 14.5, speed: -0.6, span: 1.4, color: soulHexRgba(leadColor, 0.80) }
+    ]) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.strokeStyle = ring.color;
+        ctx.lineWidth = 1.25;
+        ctx.lineCap = 'round';
+        const b = tRot * ring.speed;
+        for (let k = 0; k < 2; k++) {
+            const start = b + k * Math.PI;
+            ctx.beginPath(); ctx.arc(0, 0, ring.r, start, start + ring.span); ctx.stroke();
+        }
+        ctx.restore();
+    }
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(cx, cy, 3.2, 0, Math.PI * 2); ctx.fill();
+
+    // Centroid diamond reticle
+    if (cNow.energy >= 0.06) {
+        ctx.save();
+        ctx.translate(cNow.x, cNow.y);
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.moveTo(0, -3.5); ctx.lineTo(3.5, 0); ctx.lineTo(0, 3.5); ctx.lineTo(-3.5, 0);
+        ctx.closePath(); ctx.fill();
+        ctx.restore();
+    }
+
+    const hits = [];
+    for (const n of nodes) {
+        const isFocus = n.item.id === focusId;
+        const alpha = n.val >= 0.30 ? 1 : n.val >= 0.10 ? 0.72 : 0.34;
+        const rad = isFocus ? 5.2 : (n.val >= 0.30 ? 3.9 : 2.9);
+        if (isFocus) {
+            ctx.strokeStyle = soulHexRgba(n.color, 0.65);
+            ctx.lineWidth = 1.2;
+            ctx.beginPath(); ctx.arc(n.x, n.y, rad + 4.5, 0, Math.PI * 2); ctx.stroke();
+        }
+        const g = ctx.createRadialGradient(n.x, n.y, 0.5, n.x, n.y, rad * 3);
+        g.addColorStop(0, soulHexRgba(n.color, 0.85 * alpha));
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(n.x, n.y, rad * 3, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = n.color;
+        ctx.globalAlpha = alpha;
+        ctx.beginPath(); ctx.arc(n.x, n.y, rad, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+        if (isFocus) {
+            ctx.fillStyle = '#fff';
+            ctx.beginPath(); ctx.arc(n.x, n.y, 1.8, 0, Math.PI * 2); ctx.fill();
+        }
+        hits.push({ id: n.item.id, x: n.x, y: n.y, r: Math.max(13, rad + 8) });
+    }
+    soulHitNodes = hits;
+
+    const focusedNode = nodes.find(n => n.item.id === focusId) || nodes[0];
+    if (focusedNode) {
+        const rawLabel = String(focusedNode.item.moodLabel || '');
+        const short = rawLabel.length > 9 ? `${rawLabel.slice(0, 9)}…` : rawLabel;
+        const badgeText = `${short} ${Math.round(focusedNode.val * 100)}%`;
+        ctx.font = '10.5px sans-serif';
+        const tw = ctx.measureText(badgeText).width + 12;
+        const lx = Math.max(8, Math.min(w - tw - 8, focusedNode.x > cx ? focusedNode.x - tw - 10 : focusedNode.x + 10));
+        const ly = Math.max(22, Math.min(h - 24, focusedNode.y - 9));
+        ctx.fillStyle = 'rgba(9, 14, 28, 0.90)';
+        ctx.strokeStyle = soulHexRgba(focusedNode.color, 0.82);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') ctx.roundRect(lx, ly, tw, 18, 6);
+        else ctx.rect(lx, ly, tw, 18);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#f8fafc';
+        ctx.textAlign = 'left';
+        ctx.fillText(badgeText, lx + 6, ly + 12.5);
+    }
+
+    // Golden corner brackets & HUD telemetry
+    const m = 7, len = 9;
+    ctx.strokeStyle = 'rgba(245, 196, 105, 0.56)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(m, m + len); ctx.lineTo(m, m); ctx.lineTo(m + len, m);
+    ctx.moveTo(w - m - len, m); ctx.lineTo(w - m, m); ctx.lineTo(w - m, m + len);
+    ctx.moveTo(m, h - m - len); ctx.lineTo(m, h - m); ctx.lineTo(m + len, h - m);
+    ctx.moveTo(w - m - len, h - m); ctx.lineTo(w - m, h - m); ctx.lineTo(w - m, h - m - len);
+    ctx.stroke();
+
+    ctx.font = '10px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.90)';
+    ctx.fillText(`AST-V8 // T+${hrs.toFixed(0)}H`, 14, 18);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.88)';
+    ctx.fillText(`燃${tel.activeCount} 余${tel.echoCount}`, w - 14, 18);
+}
+
+function syncSoulSelectionUi() {
+    const items = getSoulAstroItems();
+    if (!items.length) return;
+    const focusId = soulState.hoverId || soulState.focusId || items[0].id;
+    const focused = items.find(a => a.id === focusId) || items[0];
+    const color = soulColorAt(focused, items.indexOf(focused));
+
+    for (const btn of soulTickBtns) {
+        const hv = Number(btn.dataset.soulHour);
+        btn.classList.toggle('is-active', Math.abs(soulState.hours - hv) < 0.25);
+    }
+    for (const [id, parts] of soulRowMap.entries()) {
+        const item = items.find(x => x.id === id);
+        if (!item) continue;
+        const pct = Math.max(0, Math.min(100, Math.round(soulValAt(item, soulState.hours) * 100)));
+        parts.row.classList.toggle('is-focused', id === focused.id);
+        parts.fill.style.width = `${Math.max((Number(item.intensity) || 0) > 0 ? 3 : 0, pct)}%`;
+        parts.pct.textContent = `${pct}%`;
+    }
+    if (soulReasonEl) {
+        const pct = Math.round(soulValAt(focused, soulState.hours) * 100);
+        const hl = Number(focused.halfLifeHours ?? focused.halfLifeH) || 6;
+        const reason = maskForDemo(String(focused.reason || '').trim());
+        soulReasonEl.style.setProperty('--focus-tone', color);
+        soulReasonEl.textContent = reason
+            ? `${focused.moodLabel} ${pct}%（t½ ${hl}h）· ${reason}`
+            : `${focused.moodLabel} ${pct}%（t½ ${hl}h）`;
+    }
+}
+
+function soulAstroStep(ts) {
+    if (document.hidden || !state.activeAgent || activeTab !== 'topics' || soulState.collapsed || !soulCanvasEl || !getSoulAstroItems().length) {
+        stopSoulAstroLoop();
+        return;
+    }
+    if (!soulLastTs) soulLastTs = ts;
+    soulAnimTime += Math.min(0.05, (ts - soulLastTs) / 1000);
+    soulLastTs = ts;
+    paintSoulAstrolabe();
+    soulRafId = requestAnimationFrame(soulAstroStep);
+}
+
+function syncSoulAstroLoop() {
+    stopSoulAstroLoop();
+    const shouldShow = Boolean(state.activeAgent) && activeTab === 'topics' && !soulState.collapsed && Boolean(soulCanvasEl);
+    if (!shouldShow) return;
+    paintSoulAstrolabe();
+    if (!document.hidden && getSoulAstroItems().length > 0) {
+        soulRafId = requestAnimationFrame(soulAstroStep);
+    }
+}
+
+async function openSoulManagerUrl(url) {
+    if (!url) return;
+    try {
+        if (typeof app.openLink === 'function') {
+            const r = await app.openLink({ url });
+            if (!r?.isError) return;
+        }
+    } catch { /* fallback below */ }
+    const ok = await copyText(url);
+    showToast(ok ? '已复制 AgentSoul 管理端链接' : url, 'ok');
+}
+
+async function loadAgentSoulPreview(silent = false) {
+    const agentName = state.activeAgent;
+    if (!agentName) {
+        stopSoulAstroLoop();
+        soulState = { ...soulState, loadedFor: '', available: false, data: null, error: null, focusId: null, hoverId: null };
+        renderAgentSoul();
+        return;
+    }
+    if (!silent) {
+        soulState.loading = true;
+        renderAgentSoul();
+    }
+    try {
+        const res = await app.callServerTool({
+            name: 'vcp_studio_get_agentsoul',
+            arguments: { agentName }
+        });
+        const p = res?.structuredContent;
+        if (p) {
+            soulState = {
+                ...soulState,
+                loading: false,
+                loadedFor: agentName,
+                available: Boolean(p.available),
+                data: p,
+                error: p.error || null,
+                focusId: p.affects?.astrolabe?.[0]?.id || null,
+                hoverId: null
+            };
+        } else {
+            soulState = { ...soulState, loading: false, loadedFor: agentName };
+        }
+    } catch (err) {
+        const msg = err?.message || String(err);
+        soulState = {
+            ...soulState,
+            loading: false,
+            loadedFor: agentName,
+            available: false,
+            data: null,
+            error: msg.includes('Unknown tool') ? '重载 MCP 插件后即可显示 AgentSoul 星盘' : msg
+        };
+    }
+    renderAgentSoul();
+}
+
+function renderAgentSoul() {
+    const sec = $('agentSoulSection');
+    if (!sec) return;
+    stopSoulAstroLoop();
+    soulCanvasEl = null;
+    soulStageEl = null;
+    soulReasonEl = null;
+    soulRowMap.clear();
+    soulTickBtns = [];
+
+    if (!state.activeAgent) {
+        sec.style.display = 'none';
+        sec.innerHTML = '';
+        return;
+    }
+    sec.style.display = 'flex';
+    const d = soulState.data;
+    const hint = d?.multimodal?.warmthHint || 'neutral';
+    const hasStars = getSoulAstroItems().length > 0;
+    const mmV = Number((Number(d?.multimodal?.valence) || 0).toFixed(2));
+    const mmA = Number((Number(d?.multimodal?.arousal) || 0.3).toFixed(2));
+    const fallbackQuad = hasStars
+        ? (mmV >= 0 ? (mmA >= 0.45 ? '欢喜 · 激荡' : '温润 · 安宁') : (mmA >= 0.45 ? '紧绷 · 焦灼' : '低回 · 牵挂'))
+        : '心境平和';
+    const quadLabel = d?.paused
+        ? '已暂停'
+        : (d?.multimodal?.quadrantLabel || (d?.available ? fallbackQuad : ''));
+    const managerUrl = d?.managerUrl || '';
+
+    if (soulState.collapsed) {
+        sec.innerHTML = `
+          <div class="section-title">
+            <span class="soul-head-left">
+              <span class="soul-orb ${escapeHtml(hint)}"></span>
+              <span>岁月有痕 · 心境</span>
+              ${quadLabel ? `<span class="soul-quad-pill">${escapeHtml(quadLabel)}</span>` : ''}
+            </span>
+            <div class="row" style="gap:4px;">
+              ${managerUrl ? '<button class="btn xs ghost" id="soulOpenBtn" title="打开 AgentSoul 管理端">↗</button>' : ''}
+              <button class="btn xs ghost" id="soulToggleBtn">展开</button>
+            </div>
+          </div>
+        `;
+        if ($('soulOpenBtn')) $('soulOpenBtn').onclick = () => void openSoulManagerUrl(managerUrl);
+        $('soulToggleBtn').onclick = () => {
+            soulState.collapsed = false;
+            renderAgentSoul();
+            if (soulState.loadedFor !== state.activeAgent) void loadAgentSoulPreview();
+        };
+        return;
+    }
+
+    if (soulState.loading && !d) {
+        sec.innerHTML = `
+          <div class="section-title">
+            <span class="soul-head-left"><span class="soul-orb"></span><span>岁月有痕 · 心境星盘</span></span>
+            <button class="btn xs ghost" id="soulToggleBtn">收起</button>
+          </div>
+          <div class="hint">正在读取 AgentSoul 8.0 实时心境...</div>
+        `;
+        $('soulToggleBtn').onclick = () => { soulState.collapsed = true; renderAgentSoul(); };
+        return;
+    }
+
+    if (!soulState.available || !d) {
+        sec.innerHTML = `
+          <div class="section-title">
+            <span class="soul-head-left"><span class="soul-orb"></span><span>岁月有痕 · 心境星盘</span></span>
+            <div class="row" style="gap:4px;">
+              <button class="btn xs ghost" id="soulRefreshBtn" title="重试读取">↻</button>
+              <button class="btn xs ghost" id="soulToggleBtn">收起</button>
+            </div>
+          </div>
+          <div class="hint">${escapeHtml(soulState.error || '暂未连接到 AgentSoul 8.0')}</div>
+        `;
+        $('soulRefreshBtn').onclick = () => void loadAgentSoulPreview();
+        $('soulToggleBtn').onclick = () => { soulState.collapsed = true; renderAgentSoul(); };
+        return;
+    }
+
+    const items = getSoulAstroItems();
+    const vVal = Number(d.multimodal?.valence ?? 0);
+    const aVal = Number(d.multimodal?.arousal ?? 0.3);
+    const threads = Array.isArray(d.threads) ? d.threads.slice(0, 3) : [];
+    const threadsUrl = managerUrl ? managerUrl.replace(/tab=mood/, 'tab=threads') : '';
+
+    sec.innerHTML = `
+      <div class="section-title">
+        <span class="soul-head-left">
+          <span class="soul-orb ${escapeHtml(hint)}"></span>
+          <span>岁月有痕</span>
+          <span class="soul-quad-pill">${escapeHtml(quadLabel)}</span>
+        </span>
+        <div class="row" style="gap:3px;">
+          ${managerUrl ? '<button class="btn xs ghost" id="soulOpenBtn" title="打开 AgentSoul 8.0 管理端">管理端 ↗</button>' : ''}
+          <button class="btn xs ghost" id="soulRefreshBtn" title="刷新心境与星盘">↻</button>
+          <button class="btn xs ghost" id="soulToggleBtn">收起</button>
+        </div>
+      </div>
+      <div class="soul-stats">
+        <span class="soul-stat-pill">暖意 ${vVal >= 0 ? '+' : ''}${vVal.toFixed(2)}</span>
+        <span class="soul-stat-pill">起伏 ${aVal.toFixed(2)}</span>
+        <span class="soul-stat-pill">认知 ${d.factsCount || 0}</span>
+        <span class="soul-stat-pill">惦记 ${d.openThreadsCount || 0}</span>
+        ${d.pendingPillsCount > 0 ? `<span class="soul-stat-pill pill-alert">药盒×${d.pendingPillsCount}</span>` : ''}
+      </div>
+      <div class="soul-astro-bar">
+        <div class="soul-ticks" role="group" aria-label="星轨衰减预览">
+          <button type="button" class="soul-tick-btn" data-soul-hour="0">此刻</button>
+          <button type="button" class="soul-tick-btn" data-soul-hour="6">+6h</button>
+          <button type="button" class="soul-tick-btn" data-soul-hour="12">+12h</button>
+          <button type="button" class="soul-tick-btn" data-soul-hour="24">+24h</button>
+        </div>
+        <span class="section-title-sub">轮次 ${d.turnCount || 0}</span>
+      </div>
+      <div class="soul-canvas-stage" id="soulCanvasStage">
+        <canvas id="soulAstroCanvas"></canvas>
+      </div>
+      ${items.length ? '<div class="soul-reason-bar" id="soulReasonBar"></div><div class="soul-affect-list" id="soulAffectList"></div>' : ''}
+      ${threads.length ? `
+        <div class="soul-threads-mini">
+          ${threads.map(t => `
+            <div class="soul-thread-row" data-soul-thread-open="1" title="在管理端查看未完事项">
+              <span class="soul-thread-kind">${escapeHtml(THREAD_KIND_LABELS[t.kind] || '惦记')}</span>
+              <span class="soul-thread-title">${escapeHtml(maskForDemo(t.title || t.summary || ''))}</span>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+    `;
+
+    if ($('soulOpenBtn')) $('soulOpenBtn').onclick = () => void openSoulManagerUrl(managerUrl);
+    $('soulRefreshBtn').onclick = () => void loadAgentSoulPreview();
+    $('soulToggleBtn').onclick = () => { soulState.collapsed = true; renderAgentSoul(); };
+
+    soulTickBtns = Array.from(sec.querySelectorAll('.soul-tick-btn'));
+    for (const btn of soulTickBtns) {
+        btn.onclick = () => {
+            soulState.hours = Number(btn.dataset.soulHour) || 0;
+            syncSoulSelectionUi();
+            paintSoulAstrolabe();
+        };
+    }
+
+    soulCanvasEl = $('soulAstroCanvas');
+    soulStageEl = $('soulCanvasStage');
+    soulReasonEl = $('soulReasonBar');
+
+    if (soulCanvasEl) {
+        const hitTest = (ev) => {
+            const rect = soulCanvasEl.getBoundingClientRect();
+            const mx = ev.clientX - rect.left;
+            const my = ev.clientY - rect.top;
+            let best = null, bestD = Infinity;
+            for (const h of soulHitNodes) {
+                const dist = Math.hypot(mx - h.x, my - h.y);
+                if (dist <= h.r && dist < bestD) { best = h.id; bestD = dist; }
+            }
+            return best;
+        };
+        soulCanvasEl.addEventListener('pointermove', ev => {
+            const hit = hitTest(ev);
+            if (hit !== soulState.hoverId) {
+                soulState.hoverId = hit;
+                syncSoulSelectionUi();
+                paintSoulAstrolabe();
+            }
+        });
+        soulCanvasEl.addEventListener('pointerleave', () => {
+            if (soulState.hoverId !== null) {
+                soulState.hoverId = null;
+                syncSoulSelectionUi();
+                paintSoulAstrolabe();
+            }
+        });
+        soulCanvasEl.addEventListener('click', ev => {
+            const hit = hitTest(ev);
+            if (hit) {
+                soulState.focusId = hit;
+                syncSoulSelectionUi();
+                paintSoulAstrolabe();
+            }
+        });
+    }
+
+    const listEl = $('soulAffectList');
+    if (listEl && items.length) {
+        items.forEach((item, idx) => {
+            const color = soulColorAt(item, idx);
+            const row = document.createElement('div');
+            row.className = 'soul-affect-row';
+            row.innerHTML = `
+              <span class="soul-affect-dot" style="background:${escapeHtml(color)};"></span>
+              <span class="soul-affect-label">${escapeHtml(item.moodLabel)}</span>
+              <span class="soul-affect-track"><span class="soul-affect-fill" style="background:${escapeHtml(color)};"></span></span>
+              <span class="soul-affect-pct">0%</span>
+            `;
+            row.addEventListener('pointerenter', () => {
+                soulState.hoverId = item.id;
+                syncSoulSelectionUi();
+                paintSoulAstrolabe();
+            });
+            row.addEventListener('pointerleave', () => {
+                soulState.hoverId = null;
+                syncSoulSelectionUi();
+                paintSoulAstrolabe();
+            });
+            row.addEventListener('click', () => {
+                soulState.focusId = item.id;
+                syncSoulSelectionUi();
+                paintSoulAstrolabe();
+            });
+            listEl.appendChild(row);
+            soulRowMap.set(item.id, {
+                row,
+                fill: row.querySelector('.soul-affect-fill'),
+                pct: row.querySelector('.soul-affect-pct')
+            });
+        });
+    }
+
+    sec.querySelectorAll('[data-soul-thread-open]').forEach(el => {
+        el.addEventListener('click', () => void openSoulManagerUrl(threadsUrl || managerUrl));
+    });
+
+    syncSoulSelectionUi();
+    syncSoulAstroLoop();
 }
 
 /* ---------- OneRing Cross-Client Quick-Peek ---------- */
@@ -1485,6 +2188,7 @@ function renderEditor() {
 function renderAll() {
     renderHealth();
     renderAgents();
+    renderAgentSoul();
     renderOneRing();
     renderTopics();
     renderToolCalls();
@@ -1505,6 +2209,7 @@ async function refreshState() {
         if (res?.structuredContent) {
             state = res.structuredContent;
             renderAll();
+            void loadAgentSoulPreview(true);
             void loadOneRingPreview(true);
             void loadToolCalls(true);
             showToast('状态已刷新', 'ok', 1800);
@@ -1524,6 +2229,9 @@ app.ontoolresult = result => {
         state = result.structuredContent;
         renderAll();
         if (appConnected) {
+            if (state.activeAgent && soulState.loadedFor !== state.activeAgent) {
+                void loadAgentSoulPreview(true);
+            }
             if (state.activeAgent && oneRingState.loadedFor !== state.activeAgent) {
                 void loadOneRingPreview(true);
             }
@@ -1548,6 +2256,7 @@ $('demoModeBtn').onclick = () => {
     const btn = $('demoModeBtn');
     btn.classList.toggle('demo-on', demoMaskMode);
     btn.textContent = demoMaskMode ? '👁 脱敏中' : '👁 脱敏';
+    renderAgentSoul();
     renderOneRing();
     renderTopicListOnly();
     renderToolCalls();
@@ -1602,10 +2311,15 @@ $('importBtn').onclick = async () => {
     if (hostCtx?.styles?.variables) applyHostStyleVariables(hostCtx.styles.variables);
     caps = app.getHostCapabilities() || {};
 
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopSoulAstroLoop();
+        else syncSoulAstroLoop();
+    });
     if (!state.agents.length) {
         await refreshState();
     } else {
         renderAll();
+        void loadAgentSoulPreview(true);
         void loadOneRingPreview(true);
         void loadToolCalls(true);
     }
